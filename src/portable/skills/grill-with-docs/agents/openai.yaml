@@ -1,0 +1,5 @@
+interface:
+  display_name: "Grill with Docs"
+  short_description: "Stress-test a design; document it on request"
+policy:
+  allow_implicit_invocation: false

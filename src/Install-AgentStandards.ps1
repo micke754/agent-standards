@@ -1,0 +1,207 @@
+[CmdletBinding()]
+param(
+    [string] $TargetRoot = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex'),
+    [string] $OverlayPath,
+    [string] $AdoptionFile,
+    [switch] $PortableOnly,
+    [switch] $Apply
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$sourceRoot = Split-Path -Parent $PSScriptRoot
+$portableRoot = Join-Path $PSScriptRoot 'portable'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$managedPaths = @(
+    'AGENTS.md'
+    'skills/domain-modeling/SKILL.md'
+    'skills/grill-with-docs/SKILL.md'
+    'skills/grill-with-docs/agents/openai.yaml'
+    'skills/grilling/SKILL.md'
+    'skills/review-readiness/SKILL.md'
+    'skills/review-readiness/agents/openai.yaml'
+    'skills/wayfinder/SKILL.md'
+    'skills/wayfinder/agents/openai.yaml'
+)
+
+function Get-ContentHash {
+    param([byte[]] $Bytes)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($algorithm.ComputeHash($Bytes))).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $algorithm.Dispose()
+    }
+}
+
+function Assert-PlainPath {
+    param([string] $Path)
+    $candidate = [IO.Path]::GetFullPath($Path)
+    $leafPath = $candidate
+    while ($candidate) {
+        $item = Get-Item -LiteralPath $candidate -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Refusing reparse point: $candidate"
+            }
+            if ($candidate -ne $leafPath -and -not $item.PSIsContainer) {
+                throw "Parent is not a directory: $candidate"
+            }
+        }
+        $candidate = Split-Path -Parent $candidate
+    }
+}
+
+function Read-HashInventory {
+    param([string] $Path)
+    try {
+        $document = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+        $inventory = @{}
+        foreach ($entry in $document.files) {
+            if ($entry.path -cnotin $managedPaths -or $inventory.ContainsKey($entry.path) -or
+                $entry.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
+                throw 'Expected unique allowlisted paths and SHA-256 values.'
+            }
+            $inventory[$entry.path] = $entry.sha256.ToLowerInvariant()
+        }
+        return @{ Document = $document; Hashes = $inventory }
+    }
+    catch {
+        throw "Invalid inventory '$Path': $($_.Exception.Message)"
+    }
+}
+
+$TargetRoot = [IO.Path]::GetFullPath($TargetRoot)
+$sourceFull = [IO.Path]::GetFullPath($sourceRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+$targetFull = $TargetRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+if ($targetFull.Equals($sourceFull, [StringComparison]::OrdinalIgnoreCase) -or
+    $targetFull.StartsWith($sourceFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+    $sourceFull.StartsWith($targetFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Source and target directories must not overlap.'
+}
+Assert-PlainPath $TargetRoot
+if ((Test-Path -LiteralPath $TargetRoot) -and -not (Test-Path -LiteralPath $TargetRoot -PathType Container)) {
+    throw "Target is not a directory: $TargetRoot"
+}
+
+if ($PortableOnly -and $OverlayPath) {
+    throw 'Choose an overlay or -PortableOnly, not both.'
+}
+if (-not $PortableOnly) {
+    if (-not $OverlayPath) {
+        $OverlayPath = Join-Path $sourceRoot '.local/AGENTS.overlay.md'
+    }
+    $OverlayPath = [IO.Path]::GetFullPath($OverlayPath)
+    Assert-PlainPath $OverlayPath
+    if (-not (Test-Path -LiteralPath $OverlayPath -PathType Leaf)) {
+        throw 'Local overlay missing. Restore it and pass -OverlayPath, or explicitly select -PortableOnly on a machine that needs no local rules.'
+    }
+    $overlayText = [IO.File]::ReadAllText($OverlayPath)
+    if ([string]::IsNullOrWhiteSpace($overlayText)) {
+        throw 'Local overlay must not be empty.'
+    }
+}
+
+$statePath = Join-Path $TargetRoot '.agent-standards/state.json'
+Assert-PlainPath $statePath
+$baseline = @{}
+$hasState = Test-Path -LiteralPath $statePath -PathType Leaf
+if ((Test-Path -LiteralPath $statePath) -and -not $hasState) {
+    throw "State path is not a file: $statePath"
+}
+if ($hasState) {
+    $state = Read-HashInventory $statePath
+    if ($state.Document.version -ne 1 -or $state.Hashes.Count -ne $managedPaths.Count -or
+        $state.Document.overlayRequired -isnot [bool]) {
+        throw 'Unsupported or incomplete installer state; restore the known baseline before continuing.'
+    }
+    if ($state.Document.overlayRequired -and $PortableOnly) {
+        throw 'The baseline requires a local overlay; refusing to remove active local rules.'
+    }
+    $baseline = $state.Hashes
+    if ($AdoptionFile) {
+        throw '-AdoptionFile is only for initial adoption, never for overriding a baseline.'
+    }
+}
+$adoption = @{}
+if ($AdoptionFile) {
+    Assert-PlainPath $AdoptionFile
+    $adoption = (Read-HashInventory ([IO.Path]::GetFullPath($AdoptionFile))).Hashes
+}
+
+$plan = foreach ($relativePath in $managedPaths) {
+    $sourcePath = Join-Path $portableRoot $relativePath
+    $installedPath = Join-Path $TargetRoot $relativePath
+    Assert-PlainPath $sourcePath
+    Assert-PlainPath $installedPath
+    $desiredBytes = [IO.File]::ReadAllBytes($sourcePath)
+    if ($relativePath -eq 'AGENTS.md' -and -not $PortableOnly) {
+        $globalText = $utf8.GetString($desiredBytes).TrimEnd() + "`n`n" + $overlayText.TrimEnd() + "`n"
+        $desiredBytes = $utf8.GetBytes($globalText)
+    }
+    $desiredHash = Get-ContentHash $desiredBytes
+    $exists = Test-Path -LiteralPath $installedPath -PathType Leaf
+    if ((Test-Path -LiteralPath $installedPath) -and -not $exists) {
+        throw "Managed destination is not a file: $installedPath"
+    }
+    $currentHash = if ($exists) { Get-ContentHash ([IO.File]::ReadAllBytes($installedPath)) } else { $null }
+    if ($hasState) {
+        if ($currentHash -ne $baseline[$relativePath]) {
+            throw "Installed drift at '$relativePath'; no files changed. Compare with the baseline and reconcile explicitly at source."
+        }
+    }
+    elseif ($exists) {
+        if (-not $adoption.ContainsKey($relativePath) -or $adoption[$relativePath] -ne $currentHash) {
+            throw "Unowned installed file '$relativePath'; explicit reviewed SHA-256 adoption required. No files changed."
+        }
+    }
+    elseif ($adoption.ContainsKey($relativePath)) {
+        throw "Adoption expected an existing file at '$relativePath'; no files changed."
+    }
+    $action = if (-not $exists) { 'Create' } elseif ($currentHash -ne $desiredHash) { 'Update' } else { 'Unchanged' }
+    if (-not $hasState -and $exists) { $action = 'AdoptAnd' + $action }
+    [pscustomobject]@{
+        Path = $relativePath
+        Action = $action
+        CurrentHash = $currentHash
+        DesiredHash = $desiredHash
+        Destination = $installedPath
+        Bytes = $desiredBytes
+    }
+}
+
+$stateEntries = @($plan | ForEach-Object { [ordered]@{ path = $_.Path; sha256 = $_.DesiredHash } })
+$stateText = ([ordered]@{ version = 1; overlayRequired = (-not [bool]$PortableOnly); files = $stateEntries } | ConvertTo-Json -Depth 5) + "`n"
+$stateBytes = $utf8.GetBytes($stateText)
+$stateChanged = -not $hasState -or (Get-ContentHash ([IO.File]::ReadAllBytes($statePath))) -ne (Get-ContentHash $stateBytes)
+
+if ($Apply) {
+    foreach ($entry in $plan) {
+        Assert-PlainPath $entry.Destination
+        $presentHash = if (Test-Path -LiteralPath $entry.Destination -PathType Leaf) {
+            Get-ContentHash ([IO.File]::ReadAllBytes($entry.Destination))
+        } else { $null }
+        if ($presentHash -ne $entry.CurrentHash) {
+            throw "Destination changed during planning: $($entry.Path). No files changed."
+        }
+    }
+    foreach ($entry in $plan) {
+        if ($entry.CurrentHash -ne $entry.DesiredHash) {
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $entry.Destination)) | Out-Null
+            [IO.File]::WriteAllBytes($entry.Destination, $entry.Bytes)
+        }
+    }
+    if ($stateChanged) {
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $statePath)) | Out-Null
+        [IO.File]::WriteAllBytes($statePath, $stateBytes)
+    }
+}
+
+$plan | Select-Object Path, Action, CurrentHash, DesiredHash
+[pscustomobject]@{
+    Mode = if ($Apply) { 'Applied' } else { 'DryRun' }
+    TargetRoot = $TargetRoot
+    StateChanged = $stateChanged
+    Overlay = if ($PortableOnly) { 'PortableOnly' } else { $OverlayPath }
+}
