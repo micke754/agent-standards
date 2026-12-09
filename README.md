@@ -4,7 +4,7 @@ Portable personal agent instructions and skills. Start with [the global standard
 
 ## Edit and install
 
-Edit `src/portable/AGENTS.md` or the skill folders under [src/portable/skills/](src/portable/skills/), including their existing UI metadata and supporting resources. Installed copies are outputs, not the source. Run from this checkout in PowerShell:
+Edit [the global standards](src/portable/AGENTS.md) or the skill folders under [engineering](src/portable/skills/engineering/) and [productivity](src/portable/skills/productivity/), including their existing UI metadata and supporting resources. Installed copies are outputs, not the source. Run from this checkout in PowerShell:
 
 ```powershell
 ./src/Install-AgentStandards.ps1
@@ -13,19 +13,32 @@ Edit `src/portable/AGENTS.md` or the skill folders under [src/portable/skills/](
 
 The default is a read-only dry run. `-Apply` is required for every write. The default destination is the current user's `.codex`; `-TargetRoot` supports an isolated restore. Every run preflights all managed files against the last installed SHA-256 baseline, even when an installed edit happens to match the new source. Independent edits or deletions are refused without writing anything. Compare and reconcile them explicitly at source; there is no force, reverse-sync, auto-adopt or delete option. Back up any independent work before manually restoring an installed baseline. Failed/interrupted writes may require that same explicit reconciliation; installation is not transactional.
 
+The categories organize source only. The installer's explicit destination-to-source map keeps installed skills at `skills/<name>/` and retains existing state keys and hashes; regrouping source requires no baseline reset or adoption. Skill contents and global-instruction links still target that flat installed layout, so cross-skill relative links may not resolve in the grouped source tree. Use the source links here to browse it. The shared upstream license remains at the skills root.
+
+### GitHub Copilot
+
+Pass `-Harness Copilot` to install the same standards for the Copilot harness (VS Code, Copilot CLI and the Copilot app). The default destination becomes the current user's `.copilot`; the global standards plus overlay are written to `copilot-instructions.md`, Copilot's user-level counterpart to Codex's `AGENTS.md`. Skills install to the same flat `skills/<name>/` layout. `agents/openai.yaml` is Codex UI metadata and is not installed; Copilot reads invocation policy from `SKILL.md` frontmatter instead, so every skill with `allow_implicit_invocation: false` must also declare `disable-model-invocation: true`. The installer checks enforce that parity.
+
+```powershell
+./src/Install-AgentStandards.ps1 -Harness Copilot
+./src/Install-AgentStandards.ps1 -Harness Copilot -Apply
+```
+
+Each harness keeps its own state under its own target root and refuses a target whose baseline belongs to the other harness. Other files under `.copilot/instructions/` and `.copilot/skills/` are unmanaged and still load alongside these; keep their rules compatible. Start a new session after installing; running sessions do not reload instructions.
+
 Existing nine-file and 62-file engineering baselines can upgrade without resetting state: recorded files must still match their hashes, and newly managed paths must be absent. A collision at a newly managed path refuses the entire run. Preserve that file outside the managed path and reconcile any intended changes at source before retrying; do not delete installer state to bypass ownership checks.
 
 ## Imported upstream skills
 
-Missing skill folders were imported from Matt Pocock's [engineering](https://github.com/mattpocock/skills/tree/9169c92c5e536f285f006f878095963b4afc675e/skills/engineering) and [productivity](https://github.com/mattpocock/skills/tree/9169c92c5e536f285f006f878095963b4afc675e/skills/productivity) collections at revision `9169c92c5e536f285f006f878095963b4afc675e`, with their supporting files and invocation policies unchanged. That revision was upstream `main` when productivity was imported. The installer allowlist identifies the imported paths. The upstream [MIT license](src/portable/skills/MATT-POCOCK-LICENSE) travels with installations; the [PR skill's credits](src/portable/skills/pr/CREDITS.md) retain its additional attribution. No content outside those collections was imported apart from that license; collection-level READMEs are not installed.
+Missing skill folders were imported from Matt Pocock's [engineering](https://github.com/mattpocock/skills/tree/9169c92c5e536f285f006f878095963b4afc675e/skills/engineering) and [productivity](https://github.com/mattpocock/skills/tree/9169c92c5e536f285f006f878095963b4afc675e/skills/productivity) collections at revision `9169c92c5e536f285f006f878095963b4afc675e`, with their supporting files and invocation policies unchanged. That revision was upstream `main` when productivity was imported. The installer allowlist identifies the imported paths. The upstream [MIT license](src/portable/skills/MATT-POCOCK-LICENSE) travels with installations; the [PR skill's credits](src/portable/skills/engineering/pr/CREDITS.md) retain its additional attribution. No content outside those collections was imported apart from that license; collection-level READMEs are not installed.
 
-The existing [domain-modeling](src/portable/skills/domain-modeling/SKILL.md), [grill-with-docs](src/portable/skills/grill-with-docs/SKILL.md), [wayfinder](src/portable/skills/wayfinder/SKILL.md), and [grilling](src/portable/skills/grilling/SKILL.md) folders were preserved instead of replaced by their upstream namesakes. The local-only [review-readiness](src/portable/skills/review-readiness/SKILL.md) folder was also preserved. The imported [grill-me](src/portable/skills/grill-me/SKILL.md) alias therefore routes to local grilling, not upstream grilling; its upstream invocation policy is unchanged.
+The existing [domain-modeling](src/portable/skills/engineering/domain-modeling/SKILL.md), [grill-with-docs](src/portable/skills/engineering/grill-with-docs/SKILL.md), and [wayfinder](src/portable/skills/engineering/wayfinder/SKILL.md) folders live under engineering, alongside local-only [review-readiness](src/portable/skills/engineering/review-readiness/SKILL.md). General-purpose [grilling](src/portable/skills/productivity/grilling/SKILL.md) lives under productivity. Their contents were preserved instead of replaced by upstream namesakes. The imported [grill-me](src/portable/skills/productivity/grill-me/SKILL.md) alias therefore routes to local grilling, not upstream grilling; its upstream invocation policy is unchanged.
 
-These are upstream workflow references, not a change to global or machine-local rules. The productivity import supplies `handoff` and `writing-for-agents`, which engineering skills reference. Some skills still assume tools, tracker configuration or documentation conventions that local skills do not require; importing them does not provision those tools or configure a tracker. Bash templates remain portable source resources; the installer does not execute them, and this device's PowerShell-only restriction still applies.
+These are upstream workflow references, not a change to global or harness-specific rules. The productivity import supplies `handoff` and `writing-for-agents`, which engineering skills reference. Some skills still assume tools, tracker configuration or documentation conventions that local skills do not require; importing them does not provision those tools or configure a tracker. Bash templates remain portable source resources; the installer does not execute them.
 
 ## Local rules and clean restore
 
-`.local/AGENTS.overlay.md` is ignored and appended to the installed global instructions. On this managed device it preserves the PowerShell-only and no-local-Python/Databricks restrictions and exact model routing/consultation rules. Those machine-specific rules are **not portable**. Back up the overlay separately in an approved local location; a source checkout alone cannot restore them. Portable communication, Git, workflow, code, documentation, data and layout rules remain in source.
+`.local/AGENTS.overlay.md` is ignored and appended to the installed global instructions. Machine-specific rules cover only the restrictions on running Python and the Databricks CLI locally. Back up the overlay separately in an approved local location; a source checkout alone cannot restore it. Exact worker models, model routing and consultation requirements are Codex-specific policy and belong in versioned Codex instructions. The proposed harness split will separate that policy from the local restrictions before installation. Communication, Git, workflow, code, documentation, data and layout rules remain in source.
 
 On a clean machine, restore the overlay separately, then preview and explicitly apply:
 
@@ -42,4 +55,4 @@ Existing files are unowned until reviewed, even if they already match source. Co
 
 ## Installer checks
 
-Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell. It uses isolated temporary directories and verifies dry-run safety, clean restore with a separately restored overlay, idempotency, explicit adoption, drift refusal, allowlist isolation, nine-file and 62-file baseline upgrades and source-to-install convergence. No Python, Databricks CLI, external test packages or network access are needed.
+Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell. It uses isolated temporary directories and verifies dry-run safety, grouped-source mapping to flat installed paths and state hashes, Copilot harness layout and invocation-policy parity, clean restore with a separately restored overlay, idempotency, explicit adoption, drift refusal, allowlist isolation, nine-file and 62-file baseline upgrades and source-to-install convergence. No Python, Databricks CLI, external test packages or network access are needed.

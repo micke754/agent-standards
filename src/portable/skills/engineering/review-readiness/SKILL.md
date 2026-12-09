@@ -1,6 +1,7 @@
 ---
 name: review-readiness
 description: Read-only pre-review of a feature branch, or an explicitly named bundle or repository, against current personal and scoped project standards. Use before handing work to a human reviewer.
+disable-model-invocation: true
 ---
 
 # Review readiness

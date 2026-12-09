@@ -1,6 +1,7 @@
 ---
 name: wayfinder
 description: Chart feature discovery as a tracker map of decision questions. Use to start or resume discovery across sessions, clarify dependencies, and hand questions to teammates. Not an implementation backlog.
+disable-model-invocation: true
 ---
 
 # Wayfinder

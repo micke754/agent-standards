@@ -49,10 +49,15 @@ function Assert-Refused {
 Copy-Item -LiteralPath (Join-Path $repositoryRoot 'src') -Destination $fixtureRoot -Recurse
 $installer = Join-Path $fixtureRoot 'src/Install-AgentStandards.ps1'
 $portableRoot = Join-Path $fixtureRoot 'src/portable'
-$expectedPaths = @(Get-ChildItem -LiteralPath $portableRoot -File -Recurse | ForEach-Object {
-    $_.FullName.Substring($portableRoot.Length + 1).Replace('\', '/')
-})
-$overlayText = "# Restored local rules`n`nUse PowerShell only; do not run Python or the Databricks CLI locally.`n`nKeep exact local worker models.`n"
+$expectedSources = @{}
+foreach ($sourceFile in Get-ChildItem -LiteralPath $portableRoot -File -Recurse) {
+    $sourceRelativePath = $sourceFile.FullName.Substring($portableRoot.Length + 1).Replace('\', '/')
+    $installedRelativePath = $sourceRelativePath -creplace '^skills/(engineering|productivity)/', 'skills/'
+    Assert-True (-not $expectedSources.ContainsKey($installedRelativePath)) "Duplicate installed path '$installedRelativePath'."
+    $expectedSources[$installedRelativePath] = $sourceFile.FullName
+}
+$expectedPaths = @($expectedSources.Keys | Sort-Object)
+$overlayText = "# Restored local rules`n`nDo not run Python or the Databricks CLI locally.`n"
 Set-FixtureText $overlayPath $overlayText
 
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $fixtureRoot '.local'))) 'Restored checkout unexpectedly contains local state.'
@@ -67,11 +72,22 @@ Assert-True ([IO.File]::ReadAllText((Join-Path $targetRoot 'AGENTS.md')) -ceq $e
 Assert-True (@(Get-ChildItem -LiteralPath $targetRoot -Recurse -File -Force).Count -eq ($expectedPaths.Count + 1)) 'Clean restore wrote unlisted files.'
 foreach ($relativePath in $expectedPaths) {
     if ($relativePath -eq 'AGENTS.md') { continue }
-    $sourceHash = (Get-FileHash -LiteralPath (Join-Path $portableRoot $relativePath) -Algorithm SHA256).Hash
+    $sourceHash = (Get-FileHash -LiteralPath $expectedSources[$relativePath] -Algorithm SHA256).Hash
     $installedHash = (Get-FileHash -LiteralPath (Join-Path $targetRoot $relativePath) -Algorithm SHA256).Hash
     Assert-True ($installedHash -ceq $sourceHash) "Clean restore changed '$relativePath'."
 }
 $checks.Add('Clean restore installs every source resource byte-for-byte plus state, preserving the separate overlay')
+
+$installedState = [IO.File]::ReadAllText((Join-Path $targetRoot '.agent-standards/state.json')) | ConvertFrom-Json
+$statePaths = @($installedState.files.path | Sort-Object)
+Assert-True (($statePaths -join ',') -ceq ($expectedPaths -join ',')) 'Grouped sources changed flat baseline keys.'
+foreach ($entry in $installedState.files) {
+    $expectedHash = (Get-FileHash -LiteralPath (Join-Path $targetRoot $entry.path) -Algorithm SHA256).Hash.ToLowerInvariant()
+    Assert-True ($entry.sha256 -ceq $expectedHash) "Baseline hash differs at '$($entry.path)'."
+}
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/engineering'))) 'Engineering category leaked into the installation.'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/productivity'))) 'Productivity category leaked into the installation.'
+$checks.Add('Grouped sources retain flat installed paths, baseline keys and byte hashes')
 
 $beforeRepeat = Get-Snapshot $targetRoot
 $repeat = @(& $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply)
@@ -79,17 +95,52 @@ Assert-True (-not $repeat[-1].StateChanged) 'Idempotent apply rewrote state.'
 Assert-True ((Get-Snapshot $targetRoot) -ceq $beforeRepeat) 'Idempotent apply changed bytes or timestamps.'
 $checks.Add('Repeated apply preserves all bytes and timestamps')
 
-$domainSource = Join-Path $portableRoot 'skills/domain-modeling/SKILL.md'
+$copilotTarget = Join-Path $testRoot 'restored/.copilot'
+& $installer -Harness Copilot -TargetRoot $copilotTarget -OverlayPath $overlayPath -Apply | Out-Null
+$copilotPaths = @($expectedPaths | Where-Object { $_ -notlike '*/agents/openai.yaml' -and $_ -ne 'AGENTS.md' })
+Assert-True ([IO.File]::ReadAllText((Join-Path $copilotTarget 'copilot-instructions.md')) -ceq $expectedGlobal) 'Copilot instructions lost the global standards or overlay.'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $copilotTarget 'AGENTS.md'))) 'Copilot install wrote Codex instructions.'
+Assert-True (@(Get-ChildItem -LiteralPath $copilotTarget -Recurse -File -Force -Filter 'openai.yaml').Count -eq 0) 'Copilot install wrote Codex UI metadata.'
+Assert-True (@(Get-ChildItem -LiteralPath $copilotTarget -Recurse -File -Force).Count -eq ($copilotPaths.Count + 2)) 'Copilot install wrote unlisted files.'
+foreach ($relativePath in $copilotPaths) {
+    $sourceHash = (Get-FileHash -LiteralPath $expectedSources[$relativePath] -Algorithm SHA256).Hash
+    $installedHash = (Get-FileHash -LiteralPath (Join-Path $copilotTarget $relativePath) -Algorithm SHA256).Hash
+    Assert-True ($installedHash -ceq $sourceHash) "Copilot install changed '$relativePath'."
+}
+$checks.Add('Copilot harness installs instructions as copilot-instructions.md and skills without Codex metadata')
+
+foreach ($relativePath in @($expectedPaths | Where-Object { $_ -like '*/agents/openai.yaml' })) {
+    $skillRoot = Split-Path -Parent (Split-Path -Parent $expectedSources[$relativePath])
+    $manualOnly = [IO.File]::ReadAllText($expectedSources[$relativePath]) -match 'allow_implicit_invocation:\s*false'
+    $frontmatter = ([IO.File]::ReadAllText((Join-Path $skillRoot 'SKILL.md')) -split '(?m)^---\s*$')[1]
+    Assert-True ($manualOnly -eq ($frontmatter -match '(?m)^disable-model-invocation:\s*true\s*$')) "Invocation policy differs between harnesses at '$relativePath'."
+}
+$checks.Add('Codex implicit-invocation policy matches Copilot disable-model-invocation for every skill')
+
+Assert-Refused { & $installer -Harness Copilot -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply } 'Invalid inventory'
+Assert-Refused { & $installer -TargetRoot $copilotTarget -OverlayPath $overlayPath -Apply } 'Invalid inventory' $copilotTarget
+$checks.Add('Each harness refuses a target owned by the other harness')
+
+$domainSource = Join-Path $portableRoot 'skills/engineering/domain-modeling/SKILL.md'
 $domainInstalled = Join-Path $targetRoot 'skills/domain-modeling/SKILL.md'
 $domainOriginal = [IO.File]::ReadAllText($domainSource)
 Set-FixtureText $domainSource ($domainOriginal + "`nSource evolution.`n")
-Set-FixtureText (Join-Path $portableRoot 'skills/domain-modeling/secret.txt') 'Not allowlisted'
+Set-FixtureText (Join-Path $portableRoot 'skills/engineering/domain-modeling/secret.txt') 'Not allowlisted'
+Set-FixtureText (Join-Path $portableRoot 'skills/productivity/unlisted/SKILL.md') 'Not allowlisted'
+Set-FixtureText (Join-Path $portableRoot 'skills/domain-modeling/SKILL.md') 'Obsolete flat source must not be used'
 $unmanagedPaths = @('config.toml', 'sessions/keep.json', 'skills/domain-modeling/personal.txt', '.agent-standards/keep.txt')
 foreach ($unmanagedPath in $unmanagedPaths) { Set-FixtureText (Join-Path $targetRoot $unmanagedPath) 'Unmanaged content' }
 $unmanagedBefore = $unmanagedPaths | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $targetRoot $_) -Algorithm SHA256).Hash }
+$missingSource = Join-Path $portableRoot 'skills/productivity/writing-for-agents/agents/openai.yaml'
+$missingSourceBytes = [IO.File]::ReadAllBytes($missingSource)
+[IO.File]::Delete($missingSource)
+Assert-Refused { & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply } $missingSource
+[IO.File]::WriteAllBytes($missingSource, $missingSourceBytes)
+$checks.Add('A missing mapped source refuses the entire plan before applying pending updates')
 & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply | Out-Null
 Assert-True ([IO.File]::ReadAllText($domainInstalled) -ceq [IO.File]::ReadAllText($domainSource)) 'Source failed to converge.'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/domain-modeling/secret.txt'))) 'Unlisted source was installed.'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/unlisted'))) 'Unlisted skill was discovered and installed.'
 $unmanagedAfter = $unmanagedPaths | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $targetRoot $_) -Algorithm SHA256).Hash }
 Assert-True (($unmanagedBefore -join ',') -ceq ($unmanagedAfter -join ',')) 'Unlisted runtime files changed.'
 $checks.Add('Source convergence leaves unlisted source and runtime files untouched')
@@ -118,7 +169,7 @@ Assert-Refused { & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath 
 
 $adoptTarget = Join-Path $testRoot 'adoption/.codex'
 $adoptPath = Join-Path $adoptTarget 'skills/grilling/SKILL.md'
-$grillingSource = Join-Path $portableRoot 'skills/grilling/SKILL.md'
+$grillingSource = Join-Path $portableRoot 'skills/productivity/grilling/SKILL.md'
 Set-FixtureText $adoptPath ([IO.File]::ReadAllText($grillingSource))
 Assert-Refused { & $installer -TargetRoot $adoptTarget -OverlayPath $overlayPath -Apply } 'Unowned installed file' $adoptTarget
 $adoptionPath = Join-Path $testRoot 'private/adoption.json'
