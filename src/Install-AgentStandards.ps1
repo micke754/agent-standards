@@ -77,6 +77,22 @@ $managedPaths = $initialManagedPaths + @(
     'skills/wizard/agents/openai.yaml'
     'skills/wizard/template.sh'
     'skills/MATT-POCOCK-LICENSE'
+    'skills/grill-me/SKILL.md'
+    'skills/grill-me/agents/openai.yaml'
+    'skills/handoff/SKILL.md'
+    'skills/handoff/agents/openai.yaml'
+    'skills/teach/LEARNING-RECORD-FORMAT.md'
+    'skills/teach/MISSION-FORMAT.md'
+    'skills/teach/RESOURCES-FORMAT.md'
+    'skills/teach/SKILL.md'
+    'skills/teach/agents/openai.yaml'
+    'skills/to-questionnaire/SKILL.md'
+    'skills/to-questionnaire/agents/openai.yaml'
+    'skills/wait-what/SKILL.md'
+    'skills/wait-what/agents/openai.yaml'
+    'skills/writing-for-agents/SKILL-MECHANICS.md'
+    'skills/writing-for-agents/SKILL.md'
+    'skills/writing-for-agents/agents/openai.yaml'
 )
 
 function Get-ContentHash {

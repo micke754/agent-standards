@@ -194,57 +194,66 @@ $legacyPaths = @(
     'skills/wayfinder/SKILL.md'
     'skills/wayfinder/agents/openai.yaml'
 )
-$upgradeTarget = Join-Path $testRoot 'upgrade/.codex'
-& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
-$upgradeStatePath = Join-Path $upgradeTarget '.agent-standards/state.json'
-$upgradeState = [IO.File]::ReadAllText($upgradeStatePath) | ConvertFrom-Json
-$addedEntries = @($upgradeState.files | Where-Object { $_.path -notin $legacyPaths })
-Assert-True ($addedEntries.Count -gt 0) 'Upgrade fixture has no added resources.'
-foreach ($entry in $addedEntries) { [IO.File]::Delete((Join-Path $upgradeTarget $entry.path)) }
-$upgradeState.files = @($upgradeState.files | Where-Object { $_.path -in $legacyPaths })
-Assert-True ($upgradeState.files.Count -eq 9) 'Legacy fixture is not the original nine-file baseline.'
-Set-FixtureText $upgradeStatePath (ConvertTo-Json -InputObject $upgradeState -Depth 5)
-$beforeUpgradePreview = Get-Snapshot $upgradeTarget
-$upgradePreview = @(& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath)
-Assert-True ((Get-Snapshot $upgradeTarget) -ceq $beforeUpgradePreview) 'Upgrade preview modified the target.'
-Assert-True (@($upgradePreview | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -eq 'Create' }).Count -eq $addedEntries.Count) 'Upgrade preview did not plan every new resource.'
-$checks.Add('Nine-file baseline upgrade previews all additions without writes')
+$engineeringPaths = @($expectedPaths | Where-Object {
+    $_ -notmatch '^skills/(grill-me|handoff|teach|to-questionnaire|wait-what|writing-for-agents)/'
+})
+$upgradeCases = @(
+    @{ Name = 'Nine-file'; Paths = $legacyPaths; Count = 9; AddedResource = 'skills/tdd/tests.md' }
+    @{ Name = '62-file'; Paths = $engineeringPaths; Count = 62; AddedResource = 'skills/teach/MISSION-FORMAT.md' }
+)
+foreach ($upgradeCase in $upgradeCases) {
+    $upgradeTarget = Join-Path $testRoot ($upgradeCase.Name + '/.codex')
+    & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
+    $upgradeStatePath = Join-Path $upgradeTarget '.agent-standards/state.json'
+    $upgradeState = [IO.File]::ReadAllText($upgradeStatePath) | ConvertFrom-Json
+    $addedEntries = @($upgradeState.files | Where-Object { $_.path -notin $upgradeCase.Paths })
+    Assert-True ($addedEntries.Count -gt 0) 'Upgrade fixture has no added resources.'
+    foreach ($entry in $addedEntries) { [IO.File]::Delete((Join-Path $upgradeTarget $entry.path)) }
+    $upgradeState.files = @($upgradeState.files | Where-Object { $_.path -in $upgradeCase.Paths })
+    Assert-True ($upgradeState.files.Count -eq $upgradeCase.Count) 'Upgrade fixture has the wrong baseline size.'
+    Set-FixtureText $upgradeStatePath (ConvertTo-Json -InputObject $upgradeState -Depth 5)
+    $beforeUpgradePreview = Get-Snapshot $upgradeTarget
+    $upgradePreview = @(& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath)
+    Assert-True ((Get-Snapshot $upgradeTarget) -ceq $beforeUpgradePreview) 'Upgrade preview modified the target.'
+    Assert-True (@($upgradePreview | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -eq 'Create' }).Count -eq $addedEntries.Count) 'Upgrade preview did not plan every new resource.'
+    $checks.Add("$($upgradeCase.Name) baseline upgrade previews all additions without writes")
 
-$upgradeGlobalPath = Join-Path $upgradeTarget 'AGENTS.md'
-$upgradeGlobalOriginal = [IO.File]::ReadAllText($upgradeGlobalPath)
-Set-FixtureText $upgradeGlobalPath ($upgradeGlobalOriginal + "`nIndependent legacy edit.`n")
-Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
-Set-FixtureText $upgradeGlobalPath $upgradeGlobalOriginal
+    $upgradeGlobalPath = Join-Path $upgradeTarget 'AGENTS.md'
+    $upgradeGlobalOriginal = [IO.File]::ReadAllText($upgradeGlobalPath)
+    Set-FixtureText $upgradeGlobalPath ($upgradeGlobalOriginal + "`nIndependent legacy edit.`n")
+    Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
+    Set-FixtureText $upgradeGlobalPath $upgradeGlobalOriginal
 
-$addedResourcePath = Join-Path $upgradeTarget 'skills/tdd/tests.md'
-Set-FixtureText $addedResourcePath 'Unowned resource that must survive'
-Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Newly managed destination' $upgradeTarget
-[IO.File]::Delete($addedResourcePath)
+    $addedResourcePath = Join-Path $upgradeTarget $upgradeCase.AddedResource
+    Set-FixtureText $addedResourcePath 'Unowned resource that must survive'
+    Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Newly managed destination' $upgradeTarget
+    [IO.File]::Delete($addedResourcePath)
 
-& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
-foreach ($relativePath in $expectedPaths) {
-    $referenceHash = (Get-FileHash -LiteralPath (Join-Path $targetRoot $relativePath) -Algorithm SHA256).Hash
-    $upgradedHash = (Get-FileHash -LiteralPath (Join-Path $upgradeTarget $relativePath) -Algorithm SHA256).Hash
-    Assert-True ($upgradedHash -ceq $referenceHash) "Upgrade differs from clean restore at '$relativePath'."
+    & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
+    foreach ($relativePath in $expectedPaths) {
+        $referenceHash = (Get-FileHash -LiteralPath (Join-Path $targetRoot $relativePath) -Algorithm SHA256).Hash
+        $upgradedHash = (Get-FileHash -LiteralPath (Join-Path $upgradeTarget $relativePath) -Algorithm SHA256).Hash
+        Assert-True ($upgradedHash -ceq $referenceHash) "Upgrade differs from clean restore at '$relativePath'."
+    }
+    $beforeUpgradeRepeat = Get-Snapshot $upgradeTarget
+    & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
+    Assert-True ((Get-Snapshot $upgradeTarget) -ceq $beforeUpgradeRepeat) 'Repeated upgrade changed bytes or timestamps.'
+    $checks.Add("$($upgradeCase.Name) baseline upgrades converge with clean restore and remain idempotent")
+
+    $addedResourceOriginal = [IO.File]::ReadAllText($addedResourcePath)
+    Set-FixtureText $addedResourcePath ($addedResourceOriginal + "`nIndependent imported resource edit.`n")
+    Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
+    [IO.File]::Delete($addedResourcePath)
+    Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
+    Set-FixtureText $addedResourcePath $addedResourceOriginal
+
+    $upgradedStateOriginal = [IO.File]::ReadAllText($upgradeStatePath)
+    $upgradedState = $upgradedStateOriginal | ConvertFrom-Json
+    $upgradedState.files += [pscustomobject]@{ path = 'skills/unlisted/SKILL.md'; sha256 = ('0' * 64) }
+    Set-FixtureText $upgradeStatePath (ConvertTo-Json -InputObject $upgradedState -Depth 5)
+    Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Invalid inventory' $upgradeTarget
+    Set-FixtureText $upgradeStatePath $upgradedStateOriginal
 }
-$beforeUpgradeRepeat = Get-Snapshot $upgradeTarget
-& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
-Assert-True ((Get-Snapshot $upgradeTarget) -ceq $beforeUpgradeRepeat) 'Repeated upgrade changed bytes or timestamps.'
-$checks.Add('Nine-file baseline upgrades converge with clean restore and remain idempotent')
-
-$addedResourceOriginal = [IO.File]::ReadAllText($addedResourcePath)
-Set-FixtureText $addedResourcePath ($addedResourceOriginal + "`nIndependent imported resource edit.`n")
-Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
-[IO.File]::Delete($addedResourcePath)
-Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
-Set-FixtureText $addedResourcePath $addedResourceOriginal
-
-$upgradedStateOriginal = [IO.File]::ReadAllText($upgradeStatePath)
-$upgradedState = $upgradedStateOriginal | ConvertFrom-Json
-$upgradedState.files += [pscustomobject]@{ path = 'skills/unlisted/SKILL.md'; sha256 = ('0' * 64) }
-Set-FixtureText $upgradeStatePath (ConvertTo-Json -InputObject $upgradedState -Depth 5)
-Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Invalid inventory' $upgradeTarget
-Set-FixtureText $upgradeStatePath $upgradedStateOriginal
 
 $report = [ordered]@{
     passed = $checks.Count
