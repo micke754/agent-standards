@@ -20,7 +20,7 @@ Delegate when the task needs substantial investigation or implementation, likely
 
 ### Select and dispatch
 
-- Once ordinary delegation is chosen, dispatch without repeat approval. One implementation worker owns edits, tests, and fixes.
+- Once ordinary delegation is chosen, dispatch without repeat approval. One implementation worker owns the patch, its tests, and any fixes. Other workers may handle independent research, exploration, or review in parallel; they do not edit the patch.
 - Give each worker the smallest brief that preserves the user's intent, constraints, and acceptance checks. Ask it to return the outcome, evidence with retrievable references, and unresolved risks—not an activity log. At phase boundaries, preserve decisions and their reasons; retrieve raw output only when it could change the next decision.
 
 ### Review and accept
@@ -74,7 +74,7 @@ Standard IDs are stable references, not list positions. Keep an ID when moving o
 
 See [Wayfinder](skills/wayfinder/SKILL.md) for discovery scope and closeout, and [Domain Modeling](skills/domain-modeling/SKILL.md) for durable definitions and decisions.
 
-- `LAYOUT-02` Classify checks by purpose, not by the word validation. A gate that inspects live data or state to decide whether processing may proceed is implementation: keep it in `src/` with the stage it protects.
+- `LAYOUT-02` Classify checks by what happens when they fail. A check that decides whether live processing or publication may proceed is a runtime gate; keep it in `src/` with the stage it protects. A retained check that verifies behavior or output without controlling that run is a test; keep it in `tests/`, even when it runs against Databricks.
 - `TEST-01` Before keeping a test, ask: after this feature is accepted, when would we run this check again, and what decision would its result change? Keep the smallest check that supplies the evidence. Retire one-off development or cutover checks once their decision is settled, and remove redundant checks when another supplies the same evidence.
 
 ## Edit at source
