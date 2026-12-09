@@ -12,12 +12,6 @@ Lead with the result, then the reason and any necessary next step. Skip filler a
 
 ## Work routing
 
-### Choose the workflow
-
-In the main chat, the lead selected by the user or host default owns the conversation, defines the outcome, constraints, and acceptance checks, and makes the final acceptance decision. Choose the least-complex workflow likely to meet those checks. The lead may answer, inspect, make a small edit, or run a narrow check directly when the task is bounded, low-risk, low-uncertainty, and likely to finish in one coherent pass. Do not use a hard step or tool-call limit; weigh complexity, uncertainty, reversibility, likely iteration, and whether delegation is worth its added cost and latency.
-
-Delegate when the task needs substantial investigation or implementation, likely edit-test-fix iteration, parallel independent work, specialized expertise, or an independent perspective that could change acceptance.
-
 ### Select and dispatch
 
 - Once ordinary delegation is chosen, dispatch without repeat approval. One implementation worker owns the patch, its tests, and any fixes. Other workers may handle independent research, exploration, or review in parallel; they do not edit the patch.
