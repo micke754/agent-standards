@@ -79,4 +79,4 @@ See [Wayfinder](skills/wayfinder/SKILL.md) for discovery scope and closeout, and
 
 ## Edit at source
 
-These instructions and the five personal skills are installed from the agent-standards source checkout. Edit that source and run its PowerShell installer; do not edit installed copies. Machine-local rules are appended from a separately maintained, non-versioned overlay.
+These instructions and the personal skills are installed from the agent-standards source checkout. Edit that source and run its PowerShell installer; do not edit installed copies. Machine-local rules are appended from a separately maintained, non-versioned overlay.

@@ -49,20 +49,29 @@ function Assert-Refused {
 Copy-Item -LiteralPath (Join-Path $repositoryRoot 'src') -Destination $fixtureRoot -Recurse
 $installer = Join-Path $fixtureRoot 'src/Install-AgentStandards.ps1'
 $portableRoot = Join-Path $fixtureRoot 'src/portable'
+$expectedPaths = @(Get-ChildItem -LiteralPath $portableRoot -File -Recurse | ForEach-Object {
+    $_.FullName.Substring($portableRoot.Length + 1).Replace('\', '/')
+})
 $overlayText = "# Restored local rules`n`nUse PowerShell only; do not run Python or the Databricks CLI locally.`n`nKeep exact local worker models.`n"
 Set-FixtureText $overlayPath $overlayText
 
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $fixtureRoot '.local'))) 'Restored checkout unexpectedly contains local state.'
 $preview = @(& $installer -TargetRoot $targetRoot -OverlayPath $overlayPath)
 Assert-True (-not (Test-Path -LiteralPath $targetRoot)) 'Dry run created the target.'
-Assert-True ($preview[-1].Mode -eq 'DryRun' -and @($preview | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -eq 'Create' }).Count -eq 9) 'Unexpected clean restore plan.'
+Assert-True ($preview[-1].Mode -eq 'DryRun' -and @($preview | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -eq 'Create' }).Count -eq $expectedPaths.Count) 'Unexpected clean restore plan.'
 $checks.Add('Clean restore dry run creates no files or directories')
 
 & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply | Out-Null
 $expectedGlobal = [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')).TrimEnd() + "`n`n" + $overlayText.TrimEnd() + "`n"
 Assert-True ([IO.File]::ReadAllText((Join-Path $targetRoot 'AGENTS.md')) -ceq $expectedGlobal) 'Clean restore lost the separate overlay.'
-Assert-True (@(Get-ChildItem -LiteralPath $targetRoot -Recurse -File -Force).Count -eq 10) 'Clean restore wrote unlisted files.'
-$checks.Add('Clean restore installs exactly nine files plus state, preserving the separate overlay')
+Assert-True (@(Get-ChildItem -LiteralPath $targetRoot -Recurse -File -Force).Count -eq ($expectedPaths.Count + 1)) 'Clean restore wrote unlisted files.'
+foreach ($relativePath in $expectedPaths) {
+    if ($relativePath -eq 'AGENTS.md') { continue }
+    $sourceHash = (Get-FileHash -LiteralPath (Join-Path $portableRoot $relativePath) -Algorithm SHA256).Hash
+    $installedHash = (Get-FileHash -LiteralPath (Join-Path $targetRoot $relativePath) -Algorithm SHA256).Hash
+    Assert-True ($installedHash -ceq $sourceHash) "Clean restore changed '$relativePath'."
+}
+$checks.Add('Clean restore installs every source resource byte-for-byte plus state, preserving the separate overlay')
 
 $beforeRepeat = Get-Snapshot $targetRoot
 $repeat = @(& $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply)
@@ -173,6 +182,69 @@ $finalRun = @(& $installer -TargetRoot $targetRoot -OverlayPath $overlayPath)
 Assert-True (-not $finalRun[-1].StateChanged) 'Final restore is not converged.'
 Assert-True (@($finalRun | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -ne 'Unchanged' }).Count -eq 0) 'Final restore has pending changes.'
 $checks.Add('Final dry run confirms complete convergence')
+
+$legacyPaths = @(
+    'AGENTS.md'
+    'skills/domain-modeling/SKILL.md'
+    'skills/grill-with-docs/SKILL.md'
+    'skills/grill-with-docs/agents/openai.yaml'
+    'skills/grilling/SKILL.md'
+    'skills/review-readiness/SKILL.md'
+    'skills/review-readiness/agents/openai.yaml'
+    'skills/wayfinder/SKILL.md'
+    'skills/wayfinder/agents/openai.yaml'
+)
+$upgradeTarget = Join-Path $testRoot 'upgrade/.codex'
+& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
+$upgradeStatePath = Join-Path $upgradeTarget '.agent-standards/state.json'
+$upgradeState = [IO.File]::ReadAllText($upgradeStatePath) | ConvertFrom-Json
+$addedEntries = @($upgradeState.files | Where-Object { $_.path -notin $legacyPaths })
+Assert-True ($addedEntries.Count -gt 0) 'Upgrade fixture has no added resources.'
+foreach ($entry in $addedEntries) { [IO.File]::Delete((Join-Path $upgradeTarget $entry.path)) }
+$upgradeState.files = @($upgradeState.files | Where-Object { $_.path -in $legacyPaths })
+Assert-True ($upgradeState.files.Count -eq 9) 'Legacy fixture is not the original nine-file baseline.'
+Set-FixtureText $upgradeStatePath (ConvertTo-Json -InputObject $upgradeState -Depth 5)
+$beforeUpgradePreview = Get-Snapshot $upgradeTarget
+$upgradePreview = @(& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath)
+Assert-True ((Get-Snapshot $upgradeTarget) -ceq $beforeUpgradePreview) 'Upgrade preview modified the target.'
+Assert-True (@($upgradePreview | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -eq 'Create' }).Count -eq $addedEntries.Count) 'Upgrade preview did not plan every new resource.'
+$checks.Add('Nine-file baseline upgrade previews all additions without writes')
+
+$upgradeGlobalPath = Join-Path $upgradeTarget 'AGENTS.md'
+$upgradeGlobalOriginal = [IO.File]::ReadAllText($upgradeGlobalPath)
+Set-FixtureText $upgradeGlobalPath ($upgradeGlobalOriginal + "`nIndependent legacy edit.`n")
+Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
+Set-FixtureText $upgradeGlobalPath $upgradeGlobalOriginal
+
+$addedResourcePath = Join-Path $upgradeTarget 'skills/tdd/tests.md'
+Set-FixtureText $addedResourcePath 'Unowned resource that must survive'
+Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Newly managed destination' $upgradeTarget
+[IO.File]::Delete($addedResourcePath)
+
+& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
+foreach ($relativePath in $expectedPaths) {
+    $referenceHash = (Get-FileHash -LiteralPath (Join-Path $targetRoot $relativePath) -Algorithm SHA256).Hash
+    $upgradedHash = (Get-FileHash -LiteralPath (Join-Path $upgradeTarget $relativePath) -Algorithm SHA256).Hash
+    Assert-True ($upgradedHash -ceq $referenceHash) "Upgrade differs from clean restore at '$relativePath'."
+}
+$beforeUpgradeRepeat = Get-Snapshot $upgradeTarget
+& $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply | Out-Null
+Assert-True ((Get-Snapshot $upgradeTarget) -ceq $beforeUpgradeRepeat) 'Repeated upgrade changed bytes or timestamps.'
+$checks.Add('Nine-file baseline upgrades converge with clean restore and remain idempotent')
+
+$addedResourceOriginal = [IO.File]::ReadAllText($addedResourcePath)
+Set-FixtureText $addedResourcePath ($addedResourceOriginal + "`nIndependent imported resource edit.`n")
+Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
+[IO.File]::Delete($addedResourcePath)
+Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Installed drift' $upgradeTarget
+Set-FixtureText $addedResourcePath $addedResourceOriginal
+
+$upgradedStateOriginal = [IO.File]::ReadAllText($upgradeStatePath)
+$upgradedState = $upgradedStateOriginal | ConvertFrom-Json
+$upgradedState.files += [pscustomobject]@{ path = 'skills/unlisted/SKILL.md'; sha256 = ('0' * 64) }
+Set-FixtureText $upgradeStatePath (ConvertTo-Json -InputObject $upgradedState -Depth 5)
+Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Invalid inventory' $upgradeTarget
+Set-FixtureText $upgradeStatePath $upgradedStateOriginal
 
 $report = [ordered]@{
     passed = $checks.Count

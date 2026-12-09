@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $portableRoot = Join-Path $PSScriptRoot 'portable'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-$managedPaths = @(
+$initialManagedPaths = @(
     'AGENTS.md'
     'skills/domain-modeling/SKILL.md'
     'skills/grill-with-docs/SKILL.md'
@@ -22,6 +22,61 @@ $managedPaths = @(
     'skills/review-readiness/agents/openai.yaml'
     'skills/wayfinder/SKILL.md'
     'skills/wayfinder/agents/openai.yaml'
+)
+$managedPaths = $initialManagedPaths + @(
+    'skills/ask-matt/PHASE-BOUNDARIES.md'
+    'skills/ask-matt/SKILL.md'
+    'skills/ask-matt/agents/openai.yaml'
+    'skills/code-review/SKILL.md'
+    'skills/code-review/agents/openai.yaml'
+    'skills/codebase-design/DEEPENING.md'
+    'skills/codebase-design/DESIGN-IT-TWICE.md'
+    'skills/codebase-design/SKILL.md'
+    'skills/codebase-design/agents/openai.yaml'
+    'skills/diagnosing-bugs/SKILL.md'
+    'skills/diagnosing-bugs/agents/openai.yaml'
+    'skills/diagnosing-bugs/scripts/hitl-loop.template.sh'
+    'skills/implement-spec/SKILL.md'
+    'skills/implement-spec/agents/openai.yaml'
+    'skills/implement/SKILL.md'
+    'skills/implement/agents/openai.yaml'
+    'skills/improve-codebase-architecture/HTML-REPORT.md'
+    'skills/improve-codebase-architecture/SKILL.md'
+    'skills/improve-codebase-architecture/agents/openai.yaml'
+    'skills/pr/CREDITS.md'
+    'skills/pr/SKILL.md'
+    'skills/pr/agents/openai.yaml'
+    'skills/prototype/LOGIC.md'
+    'skills/prototype/SKILL.md'
+    'skills/prototype/UI.md'
+    'skills/prototype/agents/openai.yaml'
+    'skills/research/SKILL.md'
+    'skills/research/agents/openai.yaml'
+    'skills/retro/SKILL.md'
+    'skills/retro/agents/openai.yaml'
+    'skills/setup-matt-pocock-skills/SKILL.md'
+    'skills/setup-matt-pocock-skills/agents/openai.yaml'
+    'skills/setup-matt-pocock-skills/domain.md'
+    'skills/setup-matt-pocock-skills/issue-tracker-github.md'
+    'skills/setup-matt-pocock-skills/issue-tracker-gitlab.md'
+    'skills/setup-matt-pocock-skills/issue-tracker-local.md'
+    'skills/setup-matt-pocock-skills/triage-labels.md'
+    'skills/tdd/SKILL.md'
+    'skills/tdd/agents/openai.yaml'
+    'skills/tdd/mocking.md'
+    'skills/tdd/tests.md'
+    'skills/to-spec/SKILL.md'
+    'skills/to-spec/agents/openai.yaml'
+    'skills/to-tickets/SKILL.md'
+    'skills/to-tickets/agents/openai.yaml'
+    'skills/triage/AGENT-BRIEF.md'
+    'skills/triage/OUT-OF-SCOPE.md'
+    'skills/triage/SKILL.md'
+    'skills/triage/agents/openai.yaml'
+    'skills/wizard/SKILL.md'
+    'skills/wizard/agents/openai.yaml'
+    'skills/wizard/template.sh'
+    'skills/MATT-POCOCK-LICENSE'
 )
 
 function Get-ContentHash {
@@ -112,7 +167,8 @@ if ((Test-Path -LiteralPath $statePath) -and -not $hasState) {
 }
 if ($hasState) {
     $state = Read-HashInventory $statePath
-    if ($state.Document.version -ne 1 -or $state.Hashes.Count -ne $managedPaths.Count -or
+    $missingInitialPaths = @($initialManagedPaths | Where-Object { -not $state.Hashes.ContainsKey($_) })
+    if ($state.Document.version -ne 1 -or $missingInitialPaths.Count -gt 0 -or
         $state.Document.overlayRequired -isnot [bool]) {
         throw 'Unsupported or incomplete installer state; restore the known baseline before continuing.'
     }
@@ -146,12 +202,15 @@ $plan = foreach ($relativePath in $managedPaths) {
         throw "Managed destination is not a file: $installedPath"
     }
     $currentHash = if ($exists) { Get-ContentHash ([IO.File]::ReadAllBytes($installedPath)) } else { $null }
-    if ($hasState) {
+    if ($baseline.ContainsKey($relativePath)) {
         if ($currentHash -ne $baseline[$relativePath]) {
             throw "Installed drift at '$relativePath'; no files changed. Compare with the baseline and reconcile explicitly at source."
         }
     }
     elseif ($exists) {
+        if ($hasState) {
+            throw "Newly managed destination '$relativePath' already exists; no files changed. Preserve it outside the managed path and reconcile explicitly at source before retrying."
+        }
         if (-not $adoption.ContainsKey($relativePath) -or $adoption[$relativePath] -ne $currentHash) {
             throw "Unowned installed file '$relativePath'; explicit reviewed SHA-256 adoption required. No files changed."
         }
