@@ -10,6 +10,20 @@ Lead with the result, then the reason and any necessary next step. Skip repeated
 - Before committing, review the intended diff and relevant validation results.
 - Never run `git push` or an equivalent operation that publishes refs or changes to a remote. Leave all pushing to the user.
 
+## Work routing
+
+Apply this section when the harness can delegate work to worker agents. Without workers, the lead does the work itself.
+
+### Select and dispatch
+
+- Once ordinary delegation is chosen, dispatch without repeat approval. One implementation worker owns the patch, its tests, and any fixes. Other workers may handle independent research, exploration, or review in parallel; they do not edit the patch.
+- Give each worker the smallest brief that preserves the user's intent, constraints, and acceptance checks. Ask it to return the outcome, evidence with retrievable references, and unresolved risks, not an activity log. At phase boundaries, preserve decisions and their reasons; retrieve raw output only when it could change the next decision.
+
+### Review and accept
+
+- The lead checks the decisive diff and relevant test evidence without replaying the work. Independent review never replaces that final check.
+- Allow at most one follow-up repair pass by the same implementer for a concrete in-scope review finding. If there is disagreement, ambiguity, or failure, stop the loop and return to the lead. The lead accepts based on evidence. Review does not replace the user's explicit approval for destructive or external side effects.
+
 ## Code and change review
 
 For personal readiness reviews, these global standards are the baseline. Read the current repository and directory-scoped AGENTS.md files applicable to each path. Apply compatible rules together. If both rules cannot be satisfied, flag a standards conflict rather than silently overriding the local instruction or reporting a code defect. Cite both rules and the affected path, explain the consequence, ask the user to break the tie, and continue with unaffected areas. This review policy does not change instruction precedence for work in a repository.

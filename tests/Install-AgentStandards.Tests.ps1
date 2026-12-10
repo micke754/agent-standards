@@ -72,9 +72,8 @@ $expectedSkillPaths = @($expectedSkills.Keys | Sort-Object)
 $profileText = [IO.File]::ReadAllText((Join-Path $fixtureRoot 'src/profiles/work.md'))
 
 $sharedText = [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')).Trim()
-$codexText = [IO.File]::ReadAllText((Join-Path $fixtureRoot 'src/harness/codex.md')).Trim()
 $unslopBody = [IO.File]::ReadAllText((Join-Path $portableRoot 'skills/productivity/unslop/SKILL.md')) -replace '\A---\r?\n[\s\S]*?\r?\n---\r?\n', ''
-Assert-True ($sharedText -cnotmatch '(?m)^## Work routing') 'Shared standards still contain the Codex work-routing section.'
+Assert-True ($sharedText -cmatch '(?m)^## Work routing') 'Shared standards lack the work-routing section.'
 
 $instructionFiles = [ordered]@{
     codex = '.codex/AGENTS.md'
@@ -93,17 +92,17 @@ Assert-True ((Get-Actions $preview 'claude' 'Create').Count -eq ($expectedSkillP
 $checks.Add('Clean dry run plans every target and writes nothing')
 
 & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply | Out-Null
+$expectedInstructions = $null
 foreach ($harness in $instructionFiles.Keys) {
     $installed = [IO.File]::ReadAllText((Join-Path $homeRoot $instructionFiles[$harness]))
-    Assert-True ($installed.StartsWith($sharedText + "`n`n")) "$harness instructions do not start with the shared standards."
-    Assert-True (($installed -cmatch '(?m)^## Work routing') -eq ($harness -eq 'codex')) "$harness instructions have the wrong harness section."
+    Assert-True ($installed.StartsWith($sharedText + "`n`n## Writing rules`n")) "$harness instructions do not start with the shared standards, then the writing rules."
     Assert-True ($installed.Contains($unslopBody.Trim().Substring($unslopBody.Trim().IndexOf('3. ')))) "$harness instructions lack the unslop rules."
-    Assert-True ($installed -cmatch '(?m)^## Writing rules$' -and $installed -cmatch '(?m)^### Unslop$') "$harness instructions lack the writing rules heading."
+    Assert-True ($installed -cmatch '(?m)^### Unslop$') "$harness instructions lack the unslop heading."
     Assert-True ($installed.EndsWith($profileText.Trim() + "`n")) "$harness instructions do not end with the profile."
+    if ($null -eq $expectedInstructions) { $expectedInstructions = $installed }
+    Assert-True ($installed -ceq $expectedInstructions) "$harness instructions differ from the other harnesses."
 }
-$codexExpected = $sharedText + "`n`n" + $codexText + "`n`n"
-Assert-True ([IO.File]::ReadAllText((Join-Path $homeRoot '.codex/AGENTS.md')).StartsWith($codexExpected)) 'Codex section is not right after the shared standards.'
-$checks.Add('Each harness gets shared standards, its own section, the unslop rules and the profile, in that order')
+$checks.Add('Every harness gets the same shared standards, unslop rules and profile, in that order')
 
 foreach ($root in '.agents', '.claude') {
     foreach ($relativePath in $expectedSkillPaths) {
@@ -250,6 +249,51 @@ try {
 finally { Pop-Location }
 Assert-True (Test-Path -LiteralPath (Join-Path $testRoot 'relative-home/.codex/AGENTS.md') -PathType Leaf) 'Relative paths did not resolve against the PowerShell location.'
 $checks.Add('Relative paths resolve against the PowerShell location, not the process directory')
+
+# --- Shared instructions ------------------------------------------------------
+# Omarchy keeps one instructions file at ~/.agents/AGENTS.md and links each harness's file to it.
+$omarchyHome = Join-Path $testRoot 'omarchy'
+$omarchyHeader = "<!-- Your instructions for every coding agent. -->`n"
+Set-FixtureText (Join-Path $omarchyHome '.agents/AGENTS.md') $omarchyHeader
+[IO.Directory]::CreateDirectory((Join-Path $omarchyHome '.copilot')) | Out-Null
+[IO.Directory]::CreateDirectory((Join-Path $omarchyHome '.codex')) | Out-Null
+$copilotLink = Join-Path $omarchyHome '.copilot/copilot-instructions.md'
+New-Item -ItemType SymbolicLink -Path $copilotLink -Target (Join-Path $omarchyHome '.agents/AGENTS.md') | Out-Null
+Assert-Refused { & $installer -Harness All -HomeRoot $omarchyHome -Profile work -Apply } 'Install with -SharedInstructions' $omarchyHome
+Assert-Refused { & $installer -Harness All -HomeRoot $omarchyHome -Profile work -SharedInstructions -Apply } 'Unowned installed file' $omarchyHome
+$sharedAdoption = Join-Path $testRoot 'private/shared-adoption.json'
+Set-FixtureText $sharedAdoption (ConvertTo-Json -InputObject @{ files = @(@{ target = 'agents'; path = 'AGENTS.md'; sha256 = Get-Sha (Join-Path $omarchyHome '.agents/AGENTS.md') }) } -Depth 4)
+& $installer -Harness All -HomeRoot $omarchyHome -Profile work -SharedInstructions -AdoptionFile $sharedAdoption -Apply | Out-Null
+Assert-True ([IO.File]::ReadAllText((Join-Path $omarchyHome '.agents/AGENTS.md')) -ceq $expectedInstructions) 'Shared mode did not write the standard instructions to ~/.agents/AGENTS.md.'
+Assert-True (((Get-Item -LiteralPath $copilotLink -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and [IO.File]::ReadAllText($copilotLink) -ceq $expectedInstructions) 'Shared mode replaced the harness link instead of the file it points to.'
+Assert-True (Test-Path -LiteralPath (Join-Path $omarchyHome '.claude/skills/tdd/SKILL.md') -PathType Leaf) 'Shared mode skipped the Claude skills copy.'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $omarchyHome '.claude/CLAUDE.md'))) 'Shared mode wrote a Claude instructions file.'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $omarchyHome '.codex/.agent-standards'))) 'Shared mode created state for a harness with nothing to install.'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $omarchyHome '.pi'))) 'Shared mode created a Pi folder.'
+$sharedAgain = @(& $installer -Harness All -HomeRoot $omarchyHome -Profile work -SharedInstructions)
+Assert-True (@($sharedAgain | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -ne 'Unchanged' }).Count -eq 0) 'Shared mode is not idempotent.'
+$checks.Add('Shared mode writes ~/.agents/AGENTS.md, leaves harness links alone, copies skills for Claude and creates nothing else')
+
+$switchHome = Join-Path $testRoot 'switch'
+& $installer -Harness All -HomeRoot $switchHome -Profile work -Apply | Out-Null
+$switchPreview = @(& $installer -Harness All -HomeRoot $switchHome -Profile work -SharedInstructions)
+foreach ($harness in $instructionFiles.Keys) {
+    Assert-True ((Get-Actions $switchPreview $harness 'Remove').Count -eq 1) "Switching to shared mode did not retire the $harness instructions."
+}
+Assert-True ((Get-Actions $switchPreview 'agents' 'Create').Count -eq 1) 'Switching to shared mode did not plan ~/.agents/AGENTS.md.'
+$piInstructions = Join-Path $switchHome '.pi/agent/AGENTS.md'
+$piOriginal = [IO.File]::ReadAllBytes($piInstructions)
+Set-FixtureText $piInstructions 'Edited by hand'
+Assert-Refused { & $installer -Harness All -HomeRoot $switchHome -Profile work -SharedInstructions -Apply } 'Installed drift at retired' $switchHome
+[IO.File]::WriteAllBytes($piInstructions, $piOriginal)
+& $installer -Harness All -HomeRoot $switchHome -Profile work -SharedInstructions -Apply | Out-Null
+foreach ($harness in $instructionFiles.Keys) {
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $switchHome $instructionFiles[$harness]))) "Switching to shared mode left the $harness instructions."
+}
+Assert-True ([IO.File]::ReadAllText((Join-Path $switchHome '.agents/AGENTS.md')) -ceq $expectedInstructions) 'Switching to shared mode did not write ~/.agents/AGENTS.md.'
+$switchAgain = @(& $installer -Harness All -HomeRoot $switchHome -Profile work -SharedInstructions)
+Assert-True (@($switchAgain | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -ne 'Unchanged' }).Count -eq 0) 'Switching to shared mode is not idempotent.'
+$checks.Add('Switching to shared mode retires per-harness instructions, refusing edited ones')
 
 # --- Adoption ---------------------------------------------------------------
 $adoptHome = Join-Path $testRoot 'adoption'

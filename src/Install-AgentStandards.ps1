@@ -8,6 +8,7 @@ param(
     [Alias('Profile')]
     [string] $ProfileName,
     [string] $AdoptionFile,
+    [switch] $SharedInstructions,
     [switch] $Apply
 )
 
@@ -187,13 +188,8 @@ $writingRules = "## Writing rules`n`nApply the unslop rules below to all prose y
     ($unslopBody.Trim() -creplace '(?m)^#', '###')
 
 function Get-InstructionsBytes {
-    # Instructions = shared standards, this harness's section, the writing rules, then the selected profile.
-    param([string] $Name)
-    $parts = @([IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')))
-    $section = Join-Path $PSScriptRoot "harness/$Name.md"
-    Assert-PlainPath $section $sourceRoot
-    if (Test-Path -LiteralPath $section -PathType Leaf) { $parts += [IO.File]::ReadAllText($section) }
-    $parts += $writingRules
+    # Instructions = shared standards, the writing rules, then the selected profile.
+    $parts = @([IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')), $writingRules)
     if ($profileText) { $parts += $profileText }
     # The comma keeps PowerShell from unrolling the byte array into the pipeline.
     return , $utf8.GetBytes((@($parts | ForEach-Object { $_.Trim() }) -join "`n`n") + "`n")
@@ -212,12 +208,36 @@ function Get-TargetRoot {
 $skillFiles = [ordered]@{}
 foreach ($path in $skillSources.Keys) { $skillFiles[$path] = $skillSources[$path] }
 
-$targets = @([pscustomobject]@{ Name = 'agents'; Root = [IO.Path]::GetFullPath((Join-Path $userHome '.agents')); Files = $skillFiles; Profile = $null })
+$instructionsBytes = Get-InstructionsBytes
+$profileValue = if ($ProfileName) { $ProfileName } else { $null }
+
+# Shared mode suits machines such as Omarchy that link every harness's instructions file to ~/.agents/AGENTS.md.
+$agentsFiles = [ordered]@{}
+if ($SharedInstructions) { $agentsFiles['AGENTS.md'] = $instructionsBytes }
+foreach ($path in $skillFiles.Keys) { $agentsFiles[$path] = $skillFiles[$path] }
+$targets = @([pscustomobject]@{
+    Name = 'agents'; Root = [IO.Path]::GetFullPath((Join-Path $userHome '.agents')); Files = $agentsFiles
+    Profile = $(if ($SharedInstructions) { $profileValue } else { $null }); Instructions = 'AGENTS.md'
+})
 foreach ($name in $selectedHarnesses) {
     $layout = $harnessLayouts[$name]
-    $files = [ordered]@{ $layout.Instructions = (Get-InstructionsBytes $name) }
+    $root = Get-TargetRoot $layout
+    $files = [ordered]@{}
+    if (-not $SharedInstructions) {
+        $instructionsPath = Join-Path $root $layout.Instructions
+        $existing = Get-Item -LiteralPath $instructionsPath -Force -ErrorAction SilentlyContinue
+        if ($null -ne $existing -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "$instructionsPath is a link, probably to a shared instructions file such as Omarchy's ~/.agents/AGENTS.md. Install with -SharedInstructions to write that file instead."
+        }
+        $files[$layout.Instructions] = $instructionsBytes
+    }
     if ($layout.CopySkills) { foreach ($path in $skillFiles.Keys) { $files[$path] = $skillFiles[$path] } }
-    $targets += [pscustomobject]@{ Name = $name; Root = (Get-TargetRoot $layout); Files = $files; Profile = $(if ($ProfileName) { $ProfileName } else { $null }) }
+    # A harness with nothing to install and no earlier install is left untouched, so shared mode creates no empty state.
+    if ($files.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $root '.agent-standards/state.json'))) { continue }
+    $targets += [pscustomobject]@{
+        Name = $name; Root = $root; Files = $files
+        Profile = $(if ($SharedInstructions) { $null } else { $profileValue }); Instructions = $layout.Instructions
+    }
 }
 $rootOwners = @{}
 foreach ($target in $targets) {
@@ -279,9 +299,10 @@ function Get-TargetPlan {
             throw "Unsupported or incomplete installer state at '$statePath'; restore the known baseline before continuing."
         }
         foreach ($entry in @($state.files)) {
-            # State may also list skill files the catalog no longer has, so they can be removed.
-            $retiredSkill = (Test-HashEntry $entry) -and $entry.path -cmatch '^skills(/(?!\.\.?(/|$))[A-Za-z0-9._-]+)+$'
-            if (-not (Test-HashEntry $entry) -or (-not $Target.Files.Contains($entry.path) -and -not $retiredSkill) -or
+            # State may also list files no longer managed here, so they can be removed: retired skill files, or an
+            # instructions file left behind by a switch to -SharedInstructions.
+            $retirable = (Test-HashEntry $entry) -and ($entry.path -cmatch '^skills(/(?!\.\.?(/|$))[A-Za-z0-9._-]+)+$' -or $entry.path -ceq $Target.Instructions)
+            if (-not (Test-HashEntry $entry) -or (-not $Target.Files.Contains($entry.path) -and -not $retirable) -or
                 $baseline.ContainsKey($entry.path)) {
                 throw "Invalid inventory '$statePath': expected unique managed paths and SHA-256 values."
             }

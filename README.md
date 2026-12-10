@@ -8,18 +8,27 @@ Start with [the shared standards](src/portable/AGENTS.md). The skills live in [e
 
 | Target | Folder | Installed files |
 |---|---|---|
-| Shared skills | `~/.agents` | `skills/<skill>/`, read by Codex, Copilot and Pi |
+| Shared skills | `~/.agents` | `skills/<skill>/`, read by Codex, Copilot and Pi. With `-SharedInstructions`, also `AGENTS.md` |
 | Codex | `~/.codex`, or `CODEX_HOME` | `AGENTS.md` |
 | GitHub Copilot | `~/.copilot`, or `COPILOT_HOME` | `copilot-instructions.md` |
 | Claude Code | `~/.claude`, or `CLAUDE_CONFIG_DIR` | `CLAUDE.md` and a copy of `skills/<skill>/`, because Claude Code does not read `~/.agents` |
 | Pi | `~/.pi/agent`, or `PI_CODING_AGENT_DIR` | `AGENTS.md` |
 
-Each instructions file has these parts, in order:
+Every harness gets the same instructions, with these parts in order:
 
 1. [The shared standards](src/portable/AGENTS.md).
-2. The harness section from `src/harness/<harness>.md`, if one exists. [Codex](src/harness/codex.md) adds worker delegation and review routing.
-3. The writing rules, read from the [unslop skill](src/portable/skills/productivity/unslop/SKILL.md) at install time. The `unslop` skill also installs, so it can rewrite a specific text on request.
-4. The selected profile, if any.
+2. The writing rules, read from the [unslop skill](src/portable/skills/productivity/unslop/SKILL.md) at install time. The `unslop` skill also installs, so it can rewrite a specific text on request.
+3. The selected profile, if any.
+
+### Shared instructions on Omarchy
+
+Omarchy keeps one instructions file at `~/.agents/AGENTS.md` and links each harness's instructions file to it. Its `omarchy agent instructions` command replaces a separate harness file with that link, so per-harness files do not survive there. On Omarchy, install with `-SharedInstructions`:
+
+```powershell
+./src/Install-AgentStandards.ps1 -Harness All -SharedInstructions -AdoptionFile .local/omarchy-adoption.json -Apply
+```
+
+The installer then writes `~/.agents/AGENTS.md` and no harness instructions files; Omarchy's links deliver it to each harness. Claude Code still gets its skills copy. The first run needs [adoption](#first-adoption-of-existing-files) of Omarchy's starter `~/.agents/AGENTS.md`, which holds only a comment. Without `-SharedInstructions`, a harness instructions file that is a link refuses the run with a hint. Switching an existing install to shared mode removes the harness instructions files it wrote, and refuses if you edited one.
 
 Skills install flat: `src/portable/skills/<category>/<skill>/<file>` becomes `skills/<skill>/<file>`. Categories organize source only. The installer refuses a skill name used in two categories, a skill folder without `SKILL.md`, and any file outside a skill folder except a `*-LICENSE` file at the skills root. Cross-skill relative links target the flat installed layout, so they may not resolve in the source tree.
 
