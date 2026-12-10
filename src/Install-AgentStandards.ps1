@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [ValidateSet('Codex', 'Copilot', 'Claude', 'Pi', 'All')]
@@ -62,10 +63,16 @@ function Get-ContentHash {
 }
 
 function Assert-PlainPath {
-    param([string] $Path)
-    $candidate = [IO.Path]::GetFullPath($Path)
+    # Refuse links and non-folder parents from Path up to, but not including, Boundary. Links above a managed folder,
+    # such as macOS /var or a symlinked home, cannot redirect writes inside it, so they are allowed.
+    param([string] $Path, [string] $Boundary)
+    $candidate = [IO.Path]::GetFullPath($Path).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $stop = [IO.Path]::GetFullPath($Boundary).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if (-not $candidate.StartsWith($stop + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Path is outside '$stop': $candidate"
+    }
     $leafPath = $candidate
-    while ($candidate) {
+    while ($candidate -and -not $candidate.Equals($stop, [StringComparison]::OrdinalIgnoreCase)) {
         $item = Get-Item -LiteralPath $candidate -Force -ErrorAction SilentlyContinue
         if ($null -ne $item) {
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -164,7 +171,7 @@ if ($ProfileName) {
         throw "Unknown profile '$ProfileName'. Available: $(if ($available) { $available -join ', ' } else { 'none' })."
     }
     $profilePath = Join-Path $profilesRoot "$ProfileName.md"
-    Assert-PlainPath $profilePath
+    Assert-PlainPath $profilePath $sourceRoot
     $profileText = [IO.File]::ReadAllText($profilePath)
     if ([string]::IsNullOrWhiteSpace($profileText)) {
         throw "Profile '$ProfileName' must not be empty."
@@ -184,7 +191,7 @@ function Get-InstructionsBytes {
     param([string] $Name)
     $parts = @([IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')))
     $section = Join-Path $PSScriptRoot "harness/$Name.md"
-    Assert-PlainPath $section
+    Assert-PlainPath $section $sourceRoot
     if (Test-Path -LiteralPath $section -PathType Leaf) { $parts += [IO.File]::ReadAllText($section) }
     $parts += $writingRules
     if ($profileText) { $parts += $profileText }
@@ -219,7 +226,7 @@ foreach ($target in $targets) {
     }
     $rootOwners[$target.Root] = $target.Name
     Assert-NoOverlap $target.Root
-    Assert-PlainPath $target.Root
+    Assert-PlainPath $target.Root (Split-Path -Parent $target.Root)
     if ((Test-Path -LiteralPath $target.Root) -and -not (Test-Path -LiteralPath $target.Root -PathType Container)) {
         throw "Target is not a directory: $($target.Root)"
     }
@@ -228,7 +235,7 @@ foreach ($target in $targets) {
 # --- Adoption --------------------------------------------------------------
 $adoption = @{}
 if ($AdoptionFile) {
-    Assert-PlainPath $AdoptionFile
+    Assert-PlainPath $AdoptionFile (Split-Path -Parent $AdoptionFile)
     $document = Read-Json $AdoptionFile
     foreach ($entry in @($document.files)) {
         $owner = @($targets | Where-Object { $entry.PSObject.Properties['target'] -and $_.Name -ceq $entry.target })
@@ -243,8 +250,9 @@ if ($AdoptionFile) {
 # --- Plan ------------------------------------------------------------------
 function Get-TargetPlan {
     param($Target)
+    $targetBoundary = Split-Path -Parent $Target.Root
     $statePath = Join-Path $Target.Root '.agent-standards/state.json'
-    Assert-PlainPath $statePath
+    Assert-PlainPath $statePath $targetBoundary
     $hasState = Test-Path -LiteralPath $statePath -PathType Leaf
     if ((Test-Path -LiteralPath $statePath) -and -not $hasState) {
         throw "State path is not a file: $statePath"
@@ -288,12 +296,12 @@ function Get-TargetPlan {
         # A string value is a source file path; anything else is composed content.
         $value = $Target.Files[$relativePath]
         if ($value -is [string]) {
-            Assert-PlainPath $value
+            Assert-PlainPath $value $sourceRoot
             $desiredBytes = [IO.File]::ReadAllBytes($value)
         }
         else { $desiredBytes = [byte[]]$value }
         $installedPath = Join-Path $Target.Root $relativePath
-        Assert-PlainPath $installedPath
+        Assert-PlainPath $installedPath $targetBoundary
         $desiredHash = Get-ContentHash $desiredBytes
         $exists = Test-Path -LiteralPath $installedPath -PathType Leaf
         if ((Test-Path -LiteralPath $installedPath) -and -not $exists) {
@@ -330,7 +338,7 @@ function Get-TargetPlan {
     [Array]::Sort($retiredPaths, [StringComparer]::Ordinal)
     $entries += @(foreach ($relativePath in $retiredPaths) {
         $installedPath = Join-Path $Target.Root $relativePath
-        Assert-PlainPath $installedPath
+        Assert-PlainPath $installedPath $targetBoundary
         $exists = Test-Path -LiteralPath $installedPath -PathType Leaf
         if ((Test-Path -LiteralPath $installedPath) -and -not $exists) {
             throw "Retired destination is not a file: $installedPath"
@@ -343,7 +351,7 @@ function Get-TargetPlan {
                 throw "Installed drift at retired '$installedPath'; no files changed. Preserve your edits outside the managed path, then delete the file before retrying."
             }
             $backup = Join-Path $backupRoot "$($Target.Name)/$relativePath"
-            Assert-PlainPath $backup
+            Assert-PlainPath $backup $userHome
             if (Test-Path -LiteralPath $backup) { throw "Backup destination already exists: $backup" }
         }
         $action = if (-not $exists) { 'AlreadyRemoved' } elseif ($backup) { 'BackupAndRemove' } else { 'Remove' }
@@ -372,7 +380,8 @@ $plans = @(foreach ($target in $targets) { Get-TargetPlan $target })
 # --- Apply -----------------------------------------------------------------
 if ($Apply) {
     foreach ($entry in @($plans | ForEach-Object { $_.Entries })) {
-        Assert-PlainPath $entry.Destination
+        $owner = $targets | Where-Object Name -ceq $entry.Target
+        Assert-PlainPath $entry.Destination (Split-Path -Parent $owner.Root)
         $presentHash = if (Test-Path -LiteralPath $entry.Destination -PathType Leaf) {
             Get-ContentHash ([IO.File]::ReadAllBytes($entry.Destination))
         } else { $null }

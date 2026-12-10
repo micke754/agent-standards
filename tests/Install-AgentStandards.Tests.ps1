@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 [CmdletBinding()]
 param()
 
@@ -300,6 +301,21 @@ $linkType = if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') { 'Junct
 New-Item -ItemType $linkType -Path (Join-Path $linkHome '.agents/skills') -Target $linkDestination | Out-Null
 Assert-Refused { & $installer -HomeRoot $linkHome -Profile work -Apply } 'Refusing reparse point' $linkHome
 Assert-True (@(Get-ChildItem -LiteralPath $linkDestination -Force).Count -eq 0) 'Installer traversed a link.'
+
+$rootLinkHome = Join-Path $testRoot 'root-link'
+[IO.Directory]::CreateDirectory($rootLinkHome) | Out-Null
+New-Item -ItemType $linkType -Path (Join-Path $rootLinkHome '.claude') -Target $linkDestination | Out-Null
+Assert-Refused { & $installer -Harness Claude -HomeRoot $rootLinkHome -Profile work -Apply } 'Refusing reparse point' $rootLinkHome
+Assert-True (@(Get-ChildItem -LiteralPath $linkDestination -Force).Count -eq 0) 'Installer wrote through a linked target folder.'
+
+# Links above a target folder, such as macOS /var or a symlinked home, cannot redirect writes inside it.
+$realHome = Join-Path $testRoot 'real-home'
+[IO.Directory]::CreateDirectory($realHome) | Out-Null
+$linkedHome = Join-Path $testRoot 'linked-home'
+New-Item -ItemType $linkType -Path $linkedHome -Target $realHome | Out-Null
+& $installer -Harness Claude -HomeRoot $linkedHome -Profile work -Apply | Out-Null
+Assert-True (Test-Path -LiteralPath (Join-Path $realHome '.claude/CLAUDE.md') -PathType Leaf) 'A home folder reached through a link was refused.'
+$checks.Add('Links inside a target refuse; links above the target folder are allowed')
 
 # --- State validation -------------------------------------------------------
 $codexState = Join-Path $homeRoot '.codex/.agent-standards/state.json'
