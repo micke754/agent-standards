@@ -125,25 +125,56 @@ $domainSource = Join-Path $portableRoot 'skills/engineering/domain-modeling/SKIL
 $domainInstalled = Join-Path $targetRoot 'skills/domain-modeling/SKILL.md'
 $domainOriginal = [IO.File]::ReadAllText($domainSource)
 Set-FixtureText $domainSource ($domainOriginal + "`nSource evolution.`n")
-Set-FixtureText (Join-Path $portableRoot 'skills/engineering/domain-modeling/secret.txt') 'Not allowlisted'
-Set-FixtureText (Join-Path $portableRoot 'skills/productivity/unlisted/SKILL.md') 'Not allowlisted'
-Set-FixtureText (Join-Path $portableRoot 'skills/domain-modeling/SKILL.md') 'Obsolete flat source must not be used'
+$addedResource = Join-Path $portableRoot 'skills/engineering/domain-modeling/notes.md'
+$addedSkill = Join-Path $portableRoot 'skills/productivity/added-skill/SKILL.md'
+Set-FixtureText $addedResource 'New resource'
+Set-FixtureText $addedSkill "---`nname: added-skill`ndescription: Added to the catalog.`n---`n"
 $unmanagedPaths = @('config.toml', 'sessions/keep.json', 'skills/domain-modeling/personal.txt', '.agent-standards/keep.txt')
 foreach ($unmanagedPath in $unmanagedPaths) { Set-FixtureText (Join-Path $targetRoot $unmanagedPath) 'Unmanaged content' }
 $unmanagedBefore = $unmanagedPaths | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $targetRoot $_) -Algorithm SHA256).Hash }
-$missingSource = Join-Path $portableRoot 'skills/productivity/writing-for-agents/agents/openai.yaml'
-$missingSourceBytes = [IO.File]::ReadAllBytes($missingSource)
-[IO.File]::Delete($missingSource)
-Assert-Refused { & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply } $missingSource
-[IO.File]::WriteAllBytes($missingSource, $missingSourceBytes)
-$checks.Add('A missing mapped source refuses the entire plan before applying pending updates')
 & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply | Out-Null
 Assert-True ([IO.File]::ReadAllText($domainInstalled) -ceq [IO.File]::ReadAllText($domainSource)) 'Source failed to converge.'
-Assert-True (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/domain-modeling/secret.txt'))) 'Unlisted source was installed.'
-Assert-True (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/unlisted'))) 'Unlisted skill was discovered and installed.'
+Assert-True ([IO.File]::ReadAllText((Join-Path $targetRoot 'skills/domain-modeling/notes.md')) -ceq 'New resource') 'A new resource in a skill folder was not discovered.'
+Assert-True (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/added-skill/SKILL.md') -PathType Leaf) 'A new skill folder was not discovered.'
 $unmanagedAfter = $unmanagedPaths | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $targetRoot $_) -Algorithm SHA256).Hash }
-Assert-True (($unmanagedBefore -join ',') -ceq ($unmanagedAfter -join ',')) 'Unlisted runtime files changed.'
-$checks.Add('Source convergence leaves unlisted source and runtime files untouched')
+Assert-True (($unmanagedBefore -join ',') -ceq ($unmanagedAfter -join ',')) 'Unmanaged runtime files changed.'
+$checks.Add('New skills and skill resources are discovered; unmanaged runtime files stay untouched')
+
+$strayCases = [ordered]@{
+    'skills/domain-modeling/SKILL.md' = 'outside a skills/<category>/<skill>/ folder'
+    'skills/stray.md' = 'outside a skills/<category>/<skill>/ folder'
+    'skills/engineering/added-skill/SKILL.md' = 'skill names must be unique'
+    'skills/engineering/no-skill-file/README.md' = 'has no SKILL.md'
+}
+foreach ($strayPath in $strayCases.Keys) {
+    $strayFull = Join-Path $portableRoot $strayPath
+    Set-FixtureText $strayFull 'Stray'
+    Assert-Refused { & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply } $strayCases[$strayPath]
+    [IO.File]::Delete($strayFull)
+    $strayFolder = Split-Path -Parent $strayFull
+    if (@(Get-ChildItem -LiteralPath $strayFolder -Force).Count -eq 0) { [IO.Directory]::Delete($strayFolder) }
+}
+
+[IO.File]::Delete($addedResource)
+[IO.File]::Delete($addedSkill)
+[IO.Directory]::Delete((Split-Path -Parent $addedSkill))
+$retirePreview = @(& $installer -TargetRoot $targetRoot -OverlayPath $overlayPath)
+Assert-True (@($retirePreview | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -eq 'Remove' }).Count -eq 2) 'Preview did not list retired files for removal.'
+Assert-True (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/added-skill/SKILL.md')) 'Preview removed a file.'
+Set-FixtureText (Join-Path $targetRoot 'skills/added-skill/SKILL.md') 'Edited by hand'
+Assert-Refused { & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply } 'Installed drift at retired'
+Set-FixtureText (Join-Path $targetRoot 'skills/added-skill/SKILL.md') "---`nname: added-skill`ndescription: Added to the catalog.`n---`n"
+Set-FixtureText (Join-Path $targetRoot 'skills/added-skill/keep.txt') 'Unmanaged content'
+& $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply | Out-Null
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/domain-modeling/notes.md'))) 'Retired resource was not removed.'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/added-skill/SKILL.md'))) 'Retired skill was not removed.'
+Assert-True (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/added-skill/keep.txt')) 'Removal deleted an unmanaged file.'
+Assert-True (Test-Path -LiteralPath (Join-Path $targetRoot 'skills/domain-modeling/personal.txt')) 'Removal deleted an unmanaged file.'
+$stateFiles = @(([IO.File]::ReadAllText((Join-Path $targetRoot '.agent-standards/state.json')) | ConvertFrom-Json).files.path)
+Assert-True ('skills/added-skill/SKILL.md' -cnotin $stateFiles) 'State still owns a removed file.'
+[IO.File]::Delete((Join-Path $targetRoot 'skills/added-skill/keep.txt'))
+[IO.Directory]::Delete((Join-Path $targetRoot 'skills/added-skill'))
+$checks.Add('Owned files removed from the catalog are deleted, drifted ones refuse, unmanaged files stay')
 
 $latePath = Join-Path $targetRoot 'skills/wayfinder/agents/openai.yaml'
 $lateOriginal = [IO.File]::ReadAllText($latePath)
@@ -209,7 +240,8 @@ $junctionTarget = Join-Path $testRoot 'junction/.codex'
 $junctionDestination = Join-Path $testRoot 'junction-destination'
 [IO.Directory]::CreateDirectory($junctionTarget) | Out-Null
 [IO.Directory]::CreateDirectory($junctionDestination) | Out-Null
-New-Item -ItemType Junction -Path (Join-Path $junctionTarget 'skills') -Target $junctionDestination | Out-Null
+$linkType = if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') { 'Junction' } else { 'SymbolicLink' }
+New-Item -ItemType $linkType -Path (Join-Path $junctionTarget 'skills') -Target $junctionDestination | Out-Null
 Assert-Refused { & $installer -TargetRoot $junctionTarget -OverlayPath $overlayPath -Apply } 'Refusing reparse point' $junctionTarget
 Assert-True (@(Get-ChildItem -LiteralPath $junctionDestination -Force).Count -eq 0) 'Installer traversed a junction.'
 
@@ -315,7 +347,7 @@ foreach ($upgradeCase in $upgradeCases) {
 
     $upgradedStateOriginal = [IO.File]::ReadAllText($upgradeStatePath)
     $upgradedState = $upgradedStateOriginal | ConvertFrom-Json
-    $upgradedState.files += [pscustomobject]@{ path = 'skills/unlisted/SKILL.md'; sha256 = ('0' * 64) }
+    $upgradedState.files += [pscustomobject]@{ path = 'skills/../config.toml'; sha256 = ('0' * 64) }
     Set-FixtureText $upgradeStatePath (ConvertTo-Json -InputObject $upgradedState -Depth 5)
     Assert-Refused { & $installer -TargetRoot $upgradeTarget -OverlayPath $overlayPath -Apply } 'Invalid inventory' $upgradeTarget
     Set-FixtureText $upgradeStatePath $upgradedStateOriginal

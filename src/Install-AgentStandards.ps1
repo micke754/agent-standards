@@ -32,85 +32,32 @@ $initialManagedPaths = @(
     'skills/wayfinder/SKILL.md'
     'skills/wayfinder/agents/openai.yaml'
 )
-$managedSources = [ordered]@{
-    'AGENTS.md' = 'AGENTS.md'
-    'skills/domain-modeling/SKILL.md' = 'skills/engineering/domain-modeling/SKILL.md'
-    'skills/grill-with-docs/SKILL.md' = 'skills/engineering/grill-with-docs/SKILL.md'
-    'skills/grill-with-docs/agents/openai.yaml' = 'skills/engineering/grill-with-docs/agents/openai.yaml'
-    'skills/grilling/SKILL.md' = 'skills/productivity/grilling/SKILL.md'
-    'skills/review-readiness/SKILL.md' = 'skills/engineering/review-readiness/SKILL.md'
-    'skills/review-readiness/agents/openai.yaml' = 'skills/engineering/review-readiness/agents/openai.yaml'
-    'skills/wayfinder/SKILL.md' = 'skills/engineering/wayfinder/SKILL.md'
-    'skills/wayfinder/agents/openai.yaml' = 'skills/engineering/wayfinder/agents/openai.yaml'
-    'skills/ask-matt/PHASE-BOUNDARIES.md' = 'skills/engineering/ask-matt/PHASE-BOUNDARIES.md'
-    'skills/ask-matt/SKILL.md' = 'skills/engineering/ask-matt/SKILL.md'
-    'skills/ask-matt/agents/openai.yaml' = 'skills/engineering/ask-matt/agents/openai.yaml'
-    'skills/code-review/SKILL.md' = 'skills/engineering/code-review/SKILL.md'
-    'skills/code-review/agents/openai.yaml' = 'skills/engineering/code-review/agents/openai.yaml'
-    'skills/codebase-design/DEEPENING.md' = 'skills/engineering/codebase-design/DEEPENING.md'
-    'skills/codebase-design/DESIGN-IT-TWICE.md' = 'skills/engineering/codebase-design/DESIGN-IT-TWICE.md'
-    'skills/codebase-design/SKILL.md' = 'skills/engineering/codebase-design/SKILL.md'
-    'skills/codebase-design/agents/openai.yaml' = 'skills/engineering/codebase-design/agents/openai.yaml'
-    'skills/diagnosing-bugs/SKILL.md' = 'skills/engineering/diagnosing-bugs/SKILL.md'
-    'skills/diagnosing-bugs/agents/openai.yaml' = 'skills/engineering/diagnosing-bugs/agents/openai.yaml'
-    'skills/diagnosing-bugs/scripts/hitl-loop.template.sh' = 'skills/engineering/diagnosing-bugs/scripts/hitl-loop.template.sh'
-    'skills/implement-spec/SKILL.md' = 'skills/engineering/implement-spec/SKILL.md'
-    'skills/implement-spec/agents/openai.yaml' = 'skills/engineering/implement-spec/agents/openai.yaml'
-    'skills/implement/SKILL.md' = 'skills/engineering/implement/SKILL.md'
-    'skills/implement/agents/openai.yaml' = 'skills/engineering/implement/agents/openai.yaml'
-    'skills/improve-codebase-architecture/HTML-REPORT.md' = 'skills/engineering/improve-codebase-architecture/HTML-REPORT.md'
-    'skills/improve-codebase-architecture/SKILL.md' = 'skills/engineering/improve-codebase-architecture/SKILL.md'
-    'skills/improve-codebase-architecture/agents/openai.yaml' = 'skills/engineering/improve-codebase-architecture/agents/openai.yaml'
-    'skills/pr/CREDITS.md' = 'skills/engineering/pr/CREDITS.md'
-    'skills/pr/SKILL.md' = 'skills/engineering/pr/SKILL.md'
-    'skills/pr/agents/openai.yaml' = 'skills/engineering/pr/agents/openai.yaml'
-    'skills/prototype/LOGIC.md' = 'skills/engineering/prototype/LOGIC.md'
-    'skills/prototype/SKILL.md' = 'skills/engineering/prototype/SKILL.md'
-    'skills/prototype/UI.md' = 'skills/engineering/prototype/UI.md'
-    'skills/prototype/agents/openai.yaml' = 'skills/engineering/prototype/agents/openai.yaml'
-    'skills/research/SKILL.md' = 'skills/engineering/research/SKILL.md'
-    'skills/research/agents/openai.yaml' = 'skills/engineering/research/agents/openai.yaml'
-    'skills/retro/SKILL.md' = 'skills/engineering/retro/SKILL.md'
-    'skills/retro/agents/openai.yaml' = 'skills/engineering/retro/agents/openai.yaml'
-    'skills/setup-matt-pocock-skills/SKILL.md' = 'skills/engineering/setup-matt-pocock-skills/SKILL.md'
-    'skills/setup-matt-pocock-skills/agents/openai.yaml' = 'skills/engineering/setup-matt-pocock-skills/agents/openai.yaml'
-    'skills/setup-matt-pocock-skills/domain.md' = 'skills/engineering/setup-matt-pocock-skills/domain.md'
-    'skills/setup-matt-pocock-skills/issue-tracker-github.md' = 'skills/engineering/setup-matt-pocock-skills/issue-tracker-github.md'
-    'skills/setup-matt-pocock-skills/issue-tracker-gitlab.md' = 'skills/engineering/setup-matt-pocock-skills/issue-tracker-gitlab.md'
-    'skills/setup-matt-pocock-skills/issue-tracker-local.md' = 'skills/engineering/setup-matt-pocock-skills/issue-tracker-local.md'
-    'skills/setup-matt-pocock-skills/triage-labels.md' = 'skills/engineering/setup-matt-pocock-skills/triage-labels.md'
-    'skills/tdd/SKILL.md' = 'skills/engineering/tdd/SKILL.md'
-    'skills/tdd/agents/openai.yaml' = 'skills/engineering/tdd/agents/openai.yaml'
-    'skills/tdd/mocking.md' = 'skills/engineering/tdd/mocking.md'
-    'skills/tdd/tests.md' = 'skills/engineering/tdd/tests.md'
-    'skills/to-spec/SKILL.md' = 'skills/engineering/to-spec/SKILL.md'
-    'skills/to-spec/agents/openai.yaml' = 'skills/engineering/to-spec/agents/openai.yaml'
-    'skills/to-tickets/SKILL.md' = 'skills/engineering/to-tickets/SKILL.md'
-    'skills/to-tickets/agents/openai.yaml' = 'skills/engineering/to-tickets/agents/openai.yaml'
-    'skills/triage/AGENT-BRIEF.md' = 'skills/engineering/triage/AGENT-BRIEF.md'
-    'skills/triage/OUT-OF-SCOPE.md' = 'skills/engineering/triage/OUT-OF-SCOPE.md'
-    'skills/triage/SKILL.md' = 'skills/engineering/triage/SKILL.md'
-    'skills/triage/agents/openai.yaml' = 'skills/engineering/triage/agents/openai.yaml'
-    'skills/wizard/SKILL.md' = 'skills/engineering/wizard/SKILL.md'
-    'skills/wizard/agents/openai.yaml' = 'skills/engineering/wizard/agents/openai.yaml'
-    'skills/wizard/template.sh' = 'skills/engineering/wizard/template.sh'
-    'skills/MATT-POCOCK-LICENSE' = 'skills/MATT-POCOCK-LICENSE'
-    'skills/grill-me/SKILL.md' = 'skills/productivity/grill-me/SKILL.md'
-    'skills/grill-me/agents/openai.yaml' = 'skills/productivity/grill-me/agents/openai.yaml'
-    'skills/handoff/SKILL.md' = 'skills/productivity/handoff/SKILL.md'
-    'skills/handoff/agents/openai.yaml' = 'skills/productivity/handoff/agents/openai.yaml'
-    'skills/teach/LEARNING-RECORD-FORMAT.md' = 'skills/productivity/teach/LEARNING-RECORD-FORMAT.md'
-    'skills/teach/MISSION-FORMAT.md' = 'skills/productivity/teach/MISSION-FORMAT.md'
-    'skills/teach/RESOURCES-FORMAT.md' = 'skills/productivity/teach/RESOURCES-FORMAT.md'
-    'skills/teach/SKILL.md' = 'skills/productivity/teach/SKILL.md'
-    'skills/teach/agents/openai.yaml' = 'skills/productivity/teach/agents/openai.yaml'
-    'skills/to-questionnaire/SKILL.md' = 'skills/productivity/to-questionnaire/SKILL.md'
-    'skills/to-questionnaire/agents/openai.yaml' = 'skills/productivity/to-questionnaire/agents/openai.yaml'
-    'skills/wait-what/SKILL.md' = 'skills/productivity/wait-what/SKILL.md'
-    'skills/wait-what/agents/openai.yaml' = 'skills/productivity/wait-what/agents/openai.yaml'
-    'skills/writing-for-agents/SKILL-MECHANICS.md' = 'skills/productivity/writing-for-agents/SKILL-MECHANICS.md'
-    'skills/writing-for-agents/SKILL.md' = 'skills/productivity/writing-for-agents/SKILL.md'
-    'skills/writing-for-agents/agents/openai.yaml' = 'skills/productivity/writing-for-agents/agents/openai.yaml'
+# Discover the catalog: skills/<category>/<skill>/<file> installs flat to skills/<skill>/<file>. Categories organize source only.
+$managedSources = [ordered]@{ 'AGENTS.md' = 'AGENTS.md' }
+$skillsSource = Join-Path $portableRoot 'skills'
+$catalogFiles = @(Get-ChildItem -LiteralPath $skillsSource -File -Recurse -Force |
+    ForEach-Object { 'skills/' + $_.FullName.Substring($skillsSource.Length + 1).Replace('\', '/') })
+[Array]::Sort($catalogFiles, [StringComparer]::Ordinal)
+$skillCategories = @{}
+foreach ($sourcePath in $catalogFiles) {
+    if ($sourcePath -cmatch '^skills/[^/]+-LICENSE$') {
+        $managedSources[$sourcePath] = $sourcePath
+        continue
+    }
+    if ($sourcePath -cnotmatch '^skills/([^/]+)/([^/]+)/(.+)$') {
+        throw "Catalog file is outside a skills/<category>/<skill>/ folder: $sourcePath"
+    }
+    $category, $skill, $rest = $Matches[1], $Matches[2], $Matches[3]
+    if ($skillCategories.ContainsKey($skill) -and $skillCategories[$skill] -cne $category) {
+        throw "Skill '$skill' exists in both '$($skillCategories[$skill])' and '$category'; skill names must be unique."
+    }
+    $skillCategories[$skill] = $category
+    $managedSources["skills/$skill/$rest"] = $sourcePath
+}
+foreach ($skill in $skillCategories.Keys) {
+    if (-not $managedSources.Contains("skills/$skill/SKILL.md")) {
+        throw "Skill folder '$($skillCategories[$skill])/$skill' has no SKILL.md."
+    }
 }
 
 # Copilot reads user-level instructions from copilot-instructions.md and invocation policy from SKILL.md frontmatter, so Codex UI metadata is not installed there.
@@ -160,13 +107,28 @@ function Assert-PlainPath {
     }
 }
 
+function Remove-EmptySkillFolders {
+    # Walk up from a removed file and delete folders left empty, stopping at the skills root. Folders holding anything else stay.
+    param([string] $Folder)
+    $skillsRoot = [IO.Path]::GetFullPath((Join-Path $TargetRoot 'skills'))
+    $current = [IO.Path]::GetFullPath($Folder)
+    while ($current.StartsWith($skillsRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal) -and
+        (Test-Path -LiteralPath $current -PathType Container) -and
+        @(Get-ChildItem -LiteralPath $current -Force).Count -eq 0) {
+        [IO.Directory]::Delete($current)
+        $current = Split-Path -Parent $current
+    }
+}
+
 function Read-HashInventory {
-    param([string] $Path)
+    # State may list skill files the catalog no longer has, so they can be removed; adoption may name only current paths.
+    param([string] $Path, [switch] $AllowRetiredSkills)
     try {
         $document = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
         $inventory = @{}
         foreach ($entry in $document.files) {
-            if ($entry.path -cnotin $managedPaths -or $inventory.ContainsKey($entry.path) -or
+            $retiredSkill = $AllowRetiredSkills -and $entry.path -cmatch '^skills(/(?!\.\.?(/|$))[A-Za-z0-9._-]+)+$'
+            if (($entry.path -cnotin $managedPaths -and -not $retiredSkill) -or $inventory.ContainsKey($entry.path) -or
                 $entry.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
                 throw 'Expected unique allowlisted paths and SHA-256 values.'
             }
@@ -224,7 +186,7 @@ if ((Test-Path -LiteralPath $statePath) -and -not $hasState) {
     throw "State path is not a file: $statePath"
 }
 if ($hasState) {
-    $state = Read-HashInventory $statePath
+    $state = Read-HashInventory $statePath -AllowRetiredSkills
     $missingInitialPaths = @($initialManagedPaths | Where-Object { -not $state.Hashes.ContainsKey($_) })
     if ($state.Document.version -ne 1 -or $missingInitialPaths.Count -gt 0 -or
         $state.Document.overlayRequired -isnot [bool]) {
@@ -285,7 +247,31 @@ $plan = foreach ($relativePath in $managedPaths) {
     }
 }
 
-$stateEntries = @($plan | ForEach-Object { [ordered]@{ path = $_.Path; sha256 = $_.DesiredHash } })
+# Owned files whose source left the catalog are removed, so a deleted or renamed skill cannot linger. Edited copies refuse the run like any drift.
+$retiredPaths = @($baseline.Keys | Where-Object { $_ -cnotin $managedPaths })
+[Array]::Sort($retiredPaths, [StringComparer]::Ordinal)
+$plan = @($plan) + @(foreach ($relativePath in $retiredPaths) {
+    $installedPath = Join-Path $TargetRoot $relativePath
+    Assert-PlainPath $installedPath
+    $exists = Test-Path -LiteralPath $installedPath -PathType Leaf
+    if ((Test-Path -LiteralPath $installedPath) -and -not $exists) {
+        throw "Retired destination is not a file: $installedPath"
+    }
+    $currentHash = if ($exists) { Get-ContentHash ([IO.File]::ReadAllBytes($installedPath)) } else { $null }
+    if ($exists -and $currentHash -ne $baseline[$relativePath]) {
+        throw "Installed drift at retired '$relativePath'; no files changed. Preserve your edits outside the managed path, then delete the file before retrying."
+    }
+    [pscustomobject]@{
+        Path = $relativePath
+        Action = if ($exists) { 'Remove' } else { 'AlreadyRemoved' }
+        CurrentHash = $currentHash
+        DesiredHash = $null
+        Destination = $installedPath
+        Bytes = $null
+    }
+})
+
+$stateEntries = @($plan | Where-Object { $null -ne $_.DesiredHash } | ForEach-Object { [ordered]@{ path = $_.Path; sha256 = $_.DesiredHash } })
 $stateText = ([ordered]@{ version = 1; overlayRequired = $useOverlay; files = $stateEntries } | ConvertTo-Json -Depth 5) + "`n"
 $stateBytes = $utf8.GetBytes($stateText)
 $stateChanged = -not $hasState -or (Get-ContentHash ([IO.File]::ReadAllBytes($statePath))) -ne (Get-ContentHash $stateBytes)
@@ -301,7 +287,13 @@ if ($Apply) {
         }
     }
     foreach ($entry in $plan) {
-        if ($entry.CurrentHash -ne $entry.DesiredHash) {
+        if ($null -eq $entry.DesiredHash) {
+            if ($null -ne $entry.CurrentHash) {
+                [IO.File]::Delete($entry.Destination)
+                Remove-EmptySkillFolders (Split-Path -Parent $entry.Destination)
+            }
+        }
+        elseif ($entry.CurrentHash -ne $entry.DesiredHash) {
             [IO.Directory]::CreateDirectory((Split-Path -Parent $entry.Destination)) | Out-Null
             [IO.File]::WriteAllBytes($entry.Destination, $entry.Bytes)
         }
