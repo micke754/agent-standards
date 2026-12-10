@@ -10,18 +10,6 @@ Lead with the result, then the reason and any necessary next step. Skip filler a
 - Before committing, review the intended diff and relevant validation results.
 - Never run `git push` or an equivalent operation that publishes refs or changes to a remote. Leave all pushing to the user.
 
-## Work routing
-
-### Select and dispatch
-
-- Once ordinary delegation is chosen, dispatch without repeat approval. One implementation worker owns the patch, its tests, and any fixes. Other workers may handle independent research, exploration, or review in parallel; they do not edit the patch.
-- Give each worker the smallest brief that preserves the user's intent, constraints, and acceptance checks. Ask it to return the outcome, evidence with retrievable references, and unresolved risks—not an activity log. At phase boundaries, preserve decisions and their reasons; retrieve raw output only when it could change the next decision.
-
-### Review and accept
-
-- The lead checks the decisive diff and relevant test evidence without replaying the work. Independent review never replaces that final check.
-- Allow at most one follow-up repair pass by the same implementer for a concrete in-scope review finding. If there is disagreement, ambiguity, or failure, stop the loop and return to the lead. The lead accepts based on evidence. Review does not replace the user's explicit approval for destructive or external side effects.
-
 ## Code and change review
 
 For personal readiness reviews, these global standards are the baseline. Read the current repository and directory-scoped AGENTS.md files applicable to each path. Apply compatible rules together. If both rules cannot be satisfied, flag a standards conflict rather than silently overriding the local instruction or reporting a code defect. Cite both rules and the affected path, explain the consequence, ask the user to break the tie, and continue with unaffected areas. This review policy does not change instruction precedence for work in a repository.
@@ -66,7 +54,7 @@ Standard IDs are stable references, not list positions. Keep an ID when moving o
     └── domain_modelling/    Reusable domain knowledge, if no maintained home exists
 ```
 
-See [Wayfinder](skills/wayfinder/SKILL.md) for discovery scope and closeout, and [Domain Modeling](skills/domain-modeling/SKILL.md) for durable definitions and decisions.
+Use the `wayfinder` skill for discovery scope and closeout, and the `domain-modeling` skill for durable definitions and decisions.
 
 - `LAYOUT-02` Classify checks by what happens when they fail. A check that decides whether live processing or publication may proceed is a runtime gate; keep it in `src/` with the stage it protects. A retained check that verifies behavior or output without controlling that run is a test; keep it in `tests/`, even when it runs against Databricks.
 - `TEST-01` Before keeping a test, ask: after this feature is accepted, when would we run this check again, and what decision would its result change? Keep the smallest check that supplies the evidence. Retire one-off development or cutover checks once their decision is settled, and remove redundant checks when another supplies the same evidence.

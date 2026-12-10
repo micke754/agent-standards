@@ -209,9 +209,14 @@ $plan = foreach ($relativePath in $managedPaths) {
     Assert-PlainPath $sourcePath
     Assert-PlainPath $installedPath
     $desiredBytes = [IO.File]::ReadAllBytes($sourcePath)
-    if ($relativePath -eq $instructionsPath -and $useOverlay) {
-        $globalText = $utf8.GetString($desiredBytes).TrimEnd() + "`n`n" + $overlayText.TrimEnd() + "`n"
-        $desiredBytes = $utf8.GetBytes($globalText)
+    if ($relativePath -eq $instructionsPath) {
+        # Instructions = shared standards, then this harness's section, then the local overlay.
+        $parts = @($utf8.GetString($desiredBytes))
+        $harnessSection = Join-Path $PSScriptRoot ('harness/' + $Harness.ToLowerInvariant() + '.md')
+        Assert-PlainPath $harnessSection
+        if (Test-Path -LiteralPath $harnessSection -PathType Leaf) { $parts += [IO.File]::ReadAllText($harnessSection) }
+        if ($useOverlay) { $parts += $overlayText }
+        $desiredBytes = $utf8.GetBytes((@($parts | ForEach-Object { $_.Trim() }) -join "`n`n") + "`n")
     }
     $desiredHash = Get-ContentHash $desiredBytes
     $exists = Test-Path -LiteralPath $installedPath -PathType Leaf

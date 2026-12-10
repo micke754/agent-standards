@@ -67,7 +67,12 @@ Assert-True ($preview[-1].Mode -eq 'DryRun' -and @($preview | Where-Object { $_.
 $checks.Add('Clean restore dry run creates no files or directories')
 
 & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply | Out-Null
-$expectedGlobal = [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')).TrimEnd() + "`n`n" + $overlayText.TrimEnd() + "`n"
+$sharedText = [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')).Trim()
+$codexText = [IO.File]::ReadAllText((Join-Path $fixtureRoot 'src/harness/codex.md')).Trim()
+$expectedCodexPortable = $sharedText + "`n`n" + $codexText + "`n"
+$expectedGlobal = $sharedText + "`n`n" + $codexText + "`n`n" + $overlayText.Trim() + "`n"
+$expectedCopilot = $sharedText + "`n`n" + $overlayText.Trim() + "`n"
+Assert-True ($sharedText -cnotmatch '(?m)^## Work routing') 'Shared standards still contain the Codex work-routing section.'
 Assert-True ([IO.File]::ReadAllText((Join-Path $targetRoot 'AGENTS.md')) -ceq $expectedGlobal) 'Clean restore lost the separate overlay.'
 Assert-True (@(Get-ChildItem -LiteralPath $targetRoot -Recurse -File -Force).Count -eq ($expectedPaths.Count + 1)) 'Clean restore wrote unlisted files.'
 foreach ($relativePath in $expectedPaths) {
@@ -98,7 +103,7 @@ $checks.Add('Repeated apply preserves all bytes and timestamps')
 $copilotTarget = Join-Path $testRoot 'restored/.copilot'
 & $installer -Harness Copilot -TargetRoot $copilotTarget -OverlayPath $overlayPath -Apply | Out-Null
 $copilotPaths = @($expectedPaths | Where-Object { $_ -notlike '*/agents/openai.yaml' -and $_ -ne 'AGENTS.md' })
-Assert-True ([IO.File]::ReadAllText((Join-Path $copilotTarget 'copilot-instructions.md')) -ceq $expectedGlobal) 'Copilot instructions lost the global standards or overlay.'
+Assert-True ([IO.File]::ReadAllText((Join-Path $copilotTarget 'copilot-instructions.md')) -ceq $expectedCopilot) 'Copilot instructions lost the global standards or overlay.'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $copilotTarget 'AGENTS.md'))) 'Copilot install wrote Codex instructions.'
 Assert-True (@(Get-ChildItem -LiteralPath $copilotTarget -Recurse -File -Force -Filter 'openai.yaml').Count -eq 0) 'Copilot install wrote Codex UI metadata.'
 Assert-True (@(Get-ChildItem -LiteralPath $copilotTarget -Recurse -File -Force).Count -eq ($copilotPaths.Count + 2)) 'Copilot install wrote unlisted files.'
@@ -247,7 +252,7 @@ Assert-True (@(Get-ChildItem -LiteralPath $junctionDestination -Force).Count -eq
 
 $noOverlayTarget = Join-Path $testRoot 'no-overlay/.codex'
 $noOverlayRun = @(& $installer -TargetRoot $noOverlayTarget -Apply)
-Assert-True ([IO.File]::ReadAllText((Join-Path $noOverlayTarget 'AGENTS.md')) -ceq [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md'))) 'Install without an overlay changed content.'
+Assert-True ([IO.File]::ReadAllText((Join-Path $noOverlayTarget 'AGENTS.md')) -ceq $expectedCodexPortable) 'Install without an overlay changed content.'
 Assert-True (@($noOverlayRun | Where-Object { $_.PSObject.Properties['Overlay'] -and $_.Overlay -eq 'None' }).Count -eq 1) 'Missing default overlay was not reported.'
 $checks.Add('A missing default overlay is optional and reported')
 
@@ -257,7 +262,7 @@ Assert-Refused { & $installer -TargetRoot $blankTarget -OverlayPath $overlayPath
 
 $portableTarget = Join-Path $testRoot 'portable-only/.codex'
 & $installer -TargetRoot $portableTarget -PortableOnly -Apply | Out-Null
-Assert-True ([IO.File]::ReadAllText((Join-Path $portableTarget 'AGENTS.md')) -ceq [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md'))) 'Portable-only restore changed content.'
+Assert-True ([IO.File]::ReadAllText((Join-Path $portableTarget 'AGENTS.md')) -ceq $expectedCodexPortable) 'Portable-only restore changed content.'
 $checks.Add('Portable-only restore is explicit and works without an overlay')
 
 Push-Location $testRoot

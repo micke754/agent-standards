@@ -1,6 +1,6 @@
 # Agent standards
 
-Portable personal agent instructions and skills. Start with [the global standards](src/portable/AGENTS.md); [the PowerShell installer](src/Install-AgentStandards.ps1) installs `AGENTS.md` and every file under `src/portable/skills/<category>/<skill>/`. It manages only those files and `.agent-standards/state.json` beneath the target. It never copies the rest of `.codex`, runs Git, or installs system skills. It deletes only files it installed whose source has left the catalog.
+Portable personal agent instructions and skills. Start with [the global standards](src/portable/AGENTS.md); [the PowerShell installer](src/Install-AgentStandards.ps1) installs them, followed by the selected harness's section from `src/harness/<harness>.md` when one exists, plus every file under `src/portable/skills/<category>/<skill>/`. [Codex](src/harness/codex.md) adds its work-routing rules. It manages only those files and `.agent-standards/state.json` beneath the target. It never copies the rest of `.codex`, runs Git, or installs system skills. It deletes only files it installed whose source has left the catalog.
 
 ## Edit and install
 
@@ -17,7 +17,7 @@ The categories organize source only. Every file in `skills/<category>/<skill>/` 
 
 ### GitHub Copilot
 
-Pass `-Harness Copilot` to install the same standards for the Copilot harness (VS Code, Copilot CLI and the Copilot app). The default destination becomes the current user's `.copilot`; the global standards plus overlay are written to `copilot-instructions.md`, Copilot's user-level counterpart to Codex's `AGENTS.md`. Skills install to the same flat `skills/<name>/` layout. `agents/openai.yaml` is Codex UI metadata and is not installed; Copilot reads invocation policy from `SKILL.md` frontmatter instead, so every skill with `allow_implicit_invocation: false` must also declare `disable-model-invocation: true`. The installer checks enforce that parity.
+Pass `-Harness Copilot` to install the same standards for the Copilot harness (VS Code, Copilot CLI and the Copilot app). The default destination becomes the current user's `.copilot`; the global standards plus any overlay are written to `copilot-instructions.md`, Copilot's user-level counterpart to Codex's `AGENTS.md`. Skills install to the same flat `skills/<name>/` layout. `agents/openai.yaml` is Codex UI metadata and is not installed; Copilot reads invocation policy from `SKILL.md` frontmatter instead, so every skill with `allow_implicit_invocation: false` must also declare `disable-model-invocation: true`. The installer checks enforce that parity.
 
 ```powershell
 ./src/Install-AgentStandards.ps1 -Harness Copilot
@@ -40,7 +40,7 @@ These are upstream workflow references, not a change to global or harness-specif
 
 ## Local rules and clean restore
 
-`.local/AGENTS.overlay.md` is optional, ignored by Git, and appended to the installed global instructions when present. Machine-specific rules cover only the restrictions on running Python and the Databricks CLI locally. Back up the overlay separately in an approved local location; a source checkout alone cannot restore it. Exact worker models, model routing and consultation requirements are Codex-specific policy and belong in versioned Codex instructions. The proposed harness split will separate that policy from the local restrictions before installation. Communication, Git, workflow, code, documentation, data and layout rules remain in source.
+`.local/AGENTS.overlay.md` is optional, ignored by Git, and appended to the installed global instructions when present. Machine-specific rules cover only the restrictions on running Python and the Databricks CLI locally. Back up the overlay separately in an approved local location; a source checkout alone cannot restore it. Worker delegation and review routing are Codex-specific and live in [the Codex section](src/harness/codex.md). Communication, Git, code, documentation, data and layout rules remain in the shared standards.
 
 On a clean machine, optionally restore the overlay separately, then preview and explicitly apply:
 
