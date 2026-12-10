@@ -293,7 +293,7 @@ $legacyPaths = @(
     'skills/wayfinder/agents/openai.yaml'
 )
 $engineeringPaths = @($expectedPaths | Where-Object {
-    $_ -notmatch '^skills/(grill-me|handoff|teach|to-questionnaire|wait-what|writing-for-agents)/'
+    $_ -notmatch '^skills/(grill-me|handoff|teach|to-questionnaire|unslop|wait-what|writing-for-agents)/'
 })
 $upgradeCases = @(
     @{ Name = 'Nine-file'; Paths = $legacyPaths; Count = 9; AddedResource = 'skills/tdd/tests.md' }

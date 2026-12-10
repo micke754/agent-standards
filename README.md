@@ -36,6 +36,8 @@ The existing [domain-modeling](src/portable/skills/engineering/domain-modeling/S
 
 These are upstream workflow references, not a change to global or harness-specific rules. The productivity import supplies `handoff` and `writing-for-agents`, which engineering skills reference. Some skills still assume tools, tracker configuration or documentation conventions that local skills do not require; importing them does not provision those tools or configure a tracker. Bash templates remain portable source resources; the installer does not execute them.
 
+[Unslop](src/portable/skills/productivity/unslop/SKILL.md) comes from Lauren Tan's pstack plugin in [`cursor/plugins`](https://github.com/cursor/plugins/tree/2f87c854fe3e2fcda44ca86b46ede35aad3c46b7/pstack/skills/unslop) at revision `2f87c854fe3e2fcda44ca86b46ede35aad3c46b7`, unchanged. Its [MIT license](src/portable/skills/productivity/unslop/LICENSE) installs with the skill. The local `agents/openai.yaml` mirrors its upstream `disable-model-invocation: true` for Codex.
+
 ## Local rules and clean restore
 
 `.local/AGENTS.overlay.md` is optional, ignored by Git, and appended to the installed global instructions when present. Machine-specific rules cover only the restrictions on running Python and the Databricks CLI locally. Back up the overlay separately in an approved local location; a source checkout alone cannot restore it. Exact worker models, model routing and consultation requirements are Codex-specific policy and belong in versioned Codex instructions. The proposed harness split will separate that policy from the local restrictions before installation. Communication, Git, workflow, code, documentation, data and layout rules remain in source.
