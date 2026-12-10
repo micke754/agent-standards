@@ -163,7 +163,9 @@ $missingBytes = [IO.File]::ReadAllBytes($missingPath)
 Assert-Refused { & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -Apply } 'Installed drift'
 [IO.File]::WriteAllBytes($missingPath, $missingBytes)
 
-Assert-Refused { & $installer -TargetRoot $targetRoot -PortableOnly -Apply } 'refusing to remove active local rules'
+$downgradePreview = @(& $installer -TargetRoot $targetRoot -PortableOnly)
+Assert-True (@($downgradePreview | Where-Object { $_.PSObject.Properties['Action'] -and $_.Path -eq 'AGENTS.md' -and $_.Action -eq 'Update' }).Count -eq 1) 'Dropping the overlay was not disclosed as an update.'
+$checks.Add('Dropping a previously installed overlay is allowed and disclosed in preview')
 Assert-Refused { & $installer -TargetRoot $targetRoot -OverlayPath (Join-Path $testRoot 'absent.md') -Apply } 'Local overlay missing'
 Assert-Refused { & $installer -TargetRoot $targetRoot -OverlayPath $overlayPath -AdoptionFile (Join-Path $testRoot 'absent.json') -Apply } 'only for initial adoption'
 
@@ -211,7 +213,11 @@ New-Item -ItemType Junction -Path (Join-Path $junctionTarget 'skills') -Target $
 Assert-Refused { & $installer -TargetRoot $junctionTarget -OverlayPath $overlayPath -Apply } 'Refusing reparse point' $junctionTarget
 Assert-True (@(Get-ChildItem -LiteralPath $junctionDestination -Force).Count -eq 0) 'Installer traversed a junction.'
 
-Assert-Refused { & $installer -TargetRoot $blankTarget -Apply } 'Local overlay missing' $blankTarget
+$noOverlayTarget = Join-Path $testRoot 'no-overlay/.codex'
+$noOverlayRun = @(& $installer -TargetRoot $noOverlayTarget -Apply)
+Assert-True ([IO.File]::ReadAllText((Join-Path $noOverlayTarget 'AGENTS.md')) -ceq [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md'))) 'Install without an overlay changed content.'
+Assert-True (@($noOverlayRun | Where-Object { $_.PSObject.Properties['Overlay'] -and $_.Overlay -eq 'None' }).Count -eq 1) 'Missing default overlay was not reported.'
+$checks.Add('A missing default overlay is optional and reported')
 
 $duplicateEntry = @{ files = @($adoptionEntry, $adoptionEntry) }
 Set-FixtureText $invalidAdoption (ConvertTo-Json -InputObject $duplicateEntry -Depth 4)

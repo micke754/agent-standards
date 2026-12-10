@@ -185,21 +185,27 @@ if ((Test-Path -LiteralPath $TargetRoot) -and -not (Test-Path -LiteralPath $Targ
     throw "Target is not a directory: $TargetRoot"
 }
 
+# The local overlay is optional: an explicit -OverlayPath must exist, the default is used only when present, and -PortableOnly skips it.
+$useOverlay = $false
 if ($PortableOnly -and $OverlayPath) {
     throw 'Choose an overlay or -PortableOnly, not both.'
 }
 if (-not $PortableOnly) {
-    if (-not $OverlayPath) {
+    $explicitOverlay = [bool]$OverlayPath
+    if (-not $explicitOverlay) {
         $OverlayPath = Join-Path $sourceRoot '.local/AGENTS.overlay.md'
     }
     $OverlayPath = [IO.Path]::GetFullPath($OverlayPath)
-    Assert-PlainPath $OverlayPath
-    if (-not (Test-Path -LiteralPath $OverlayPath -PathType Leaf)) {
-        throw 'Local overlay missing. Restore it and pass -OverlayPath, or explicitly select -PortableOnly on a machine that needs no local rules.'
+    if (Test-Path -LiteralPath $OverlayPath -PathType Leaf) {
+        Assert-PlainPath $OverlayPath
+        $overlayText = [IO.File]::ReadAllText($OverlayPath)
+        if ([string]::IsNullOrWhiteSpace($overlayText)) {
+            throw 'Local overlay must not be empty.'
+        }
+        $useOverlay = $true
     }
-    $overlayText = [IO.File]::ReadAllText($OverlayPath)
-    if ([string]::IsNullOrWhiteSpace($overlayText)) {
-        throw 'Local overlay must not be empty.'
+    elseif ($explicitOverlay) {
+        throw "Local overlay missing: $OverlayPath"
     }
 }
 
@@ -216,9 +222,6 @@ if ($hasState) {
     if ($state.Document.version -ne 1 -or $missingInitialPaths.Count -gt 0 -or
         $state.Document.overlayRequired -isnot [bool]) {
         throw 'Unsupported or incomplete installer state; restore the known baseline before continuing.'
-    }
-    if ($state.Document.overlayRequired -and $PortableOnly) {
-        throw 'The baseline requires a local overlay; refusing to remove active local rules.'
     }
     $baseline = $state.Hashes
     if ($AdoptionFile) {
@@ -237,7 +240,7 @@ $plan = foreach ($relativePath in $managedPaths) {
     Assert-PlainPath $sourcePath
     Assert-PlainPath $installedPath
     $desiredBytes = [IO.File]::ReadAllBytes($sourcePath)
-    if ($relativePath -eq $instructionsPath -and -not $PortableOnly) {
+    if ($relativePath -eq $instructionsPath -and $useOverlay) {
         $globalText = $utf8.GetString($desiredBytes).TrimEnd() + "`n`n" + $overlayText.TrimEnd() + "`n"
         $desiredBytes = $utf8.GetBytes($globalText)
     }
@@ -276,7 +279,7 @@ $plan = foreach ($relativePath in $managedPaths) {
 }
 
 $stateEntries = @($plan | ForEach-Object { [ordered]@{ path = $_.Path; sha256 = $_.DesiredHash } })
-$stateText = ([ordered]@{ version = 1; overlayRequired = (-not [bool]$PortableOnly); files = $stateEntries } | ConvertTo-Json -Depth 5) + "`n"
+$stateText = ([ordered]@{ version = 1; overlayRequired = $useOverlay; files = $stateEntries } | ConvertTo-Json -Depth 5) + "`n"
 $stateBytes = $utf8.GetBytes($stateText)
 $stateChanged = -not $hasState -or (Get-ContentHash ([IO.File]::ReadAllBytes($statePath))) -ne (Get-ContentHash $stateBytes)
 
@@ -308,5 +311,5 @@ $plan | Select-Object Path, Action, CurrentHash, DesiredHash
     Harness = $Harness
     TargetRoot = $TargetRoot
     StateChanged = $stateChanged
-    Overlay = if ($PortableOnly) { 'PortableOnly' } else { $OverlayPath }
+    Overlay = if ($useOverlay) { $OverlayPath } else { 'None' }
 }

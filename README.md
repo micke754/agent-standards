@@ -38,16 +38,16 @@ These are upstream workflow references, not a change to global or harness-specif
 
 ## Local rules and clean restore
 
-`.local/AGENTS.overlay.md` is ignored and appended to the installed global instructions. Machine-specific rules cover only the restrictions on running Python and the Databricks CLI locally. Back up the overlay separately in an approved local location; a source checkout alone cannot restore it. Exact worker models, model routing and consultation requirements are Codex-specific policy and belong in versioned Codex instructions. The proposed harness split will separate that policy from the local restrictions before installation. Communication, Git, workflow, code, documentation, data and layout rules remain in source.
+`.local/AGENTS.overlay.md` is optional, ignored by Git, and appended to the installed global instructions when present. Machine-specific rules cover only the restrictions on running Python and the Databricks CLI locally. Back up the overlay separately in an approved local location; a source checkout alone cannot restore it. Exact worker models, model routing and consultation requirements are Codex-specific policy and belong in versioned Codex instructions. The proposed harness split will separate that policy from the local restrictions before installation. Communication, Git, workflow, code, documentation, data and layout rules remain in source.
 
-On a clean machine, restore the overlay separately, then preview and explicitly apply:
+On a clean machine, optionally restore the overlay separately, then preview and explicitly apply:
 
 ```powershell
 ./src/Install-AgentStandards.ps1 -TargetRoot C:/restore/.codex -OverlayPath C:/private/AGENTS.overlay.md
 ./src/Install-AgentStandards.ps1 -TargetRoot C:/restore/.codex -OverlayPath C:/private/AGENTS.overlay.md -Apply
 ```
 
-Use `-PortableOnly` explicitly only on a machine that needs no local rules. An existing overlay-required baseline cannot be downgraded that way. Missing overlays fail closed. No configuration, credentials, sessions, memories, logs, databases, bundled system skills or other runtime files are portable or managed here.
+Without `-OverlayPath`, the default overlay is used if it exists; otherwise the portable standards install alone and the run reports `Overlay: None`. An explicit `-OverlayPath` that does not exist is refused. `-PortableOnly` skips the overlay even when the default exists. Dropping a previously installed overlay shows as an `AGENTS.md` update in the preview. No configuration, credentials, sessions, memories, logs, databases, bundled system skills or other runtime files are portable or managed here.
 
 ## First adoption of an existing installation
 
@@ -55,4 +55,4 @@ Existing files are unowned until reviewed, even if they already match source. Co
 
 ## Installer checks
 
-Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell. It uses isolated temporary directories and verifies dry-run safety, grouped-source mapping to flat installed paths and state hashes, Copilot harness layout and invocation-policy parity, clean restore with a separately restored overlay, idempotency, explicit adoption, drift refusal, allowlist isolation, nine-file and 62-file baseline upgrades and source-to-install convergence. No Python, Databricks CLI, external test packages or network access are needed.
+Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell. It uses isolated temporary directories and verifies dry-run safety, grouped-source mapping to flat installed paths and state hashes, Copilot harness layout and invocation-policy parity, clean restore with or without a separately restored overlay, idempotency, explicit adoption, drift refusal, allowlist isolation, nine-file and 62-file baseline upgrades and source-to-install convergence. No Python, Databricks CLI, external test packages or network access are needed.
