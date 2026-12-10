@@ -358,17 +358,19 @@ foreach ($upgradeCase in $upgradeCases) {
     Set-FixtureText (Join-Path $legacyRoot 'skills/grilling/my-notes.md') 'Unmanaged content'
 
     $edited = Join-Path $legacyRoot 'skills/wayfinder/SKILL.md'
-    $editedOriginal = [IO.File]::ReadAllBytes($edited)
     Set-FixtureText $edited 'Edited by hand'
-    Assert-Refused { & $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -Profile work -Apply } 'Installed drift at retired' $upgradeHome
-    [IO.File]::WriteAllBytes($edited, $editedOriginal)
+    $harnessName = $upgradeCase.Harness.ToLowerInvariant()
 
     $beforePreview = Get-Snapshot $upgradeHome
     $upgradePreview = @(& $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -Profile work)
     Assert-True ((Get-Snapshot $upgradeHome) -ceq $beforePreview) "$($upgradeCase.Name) upgrade preview wrote files."
-    Assert-True ((Get-Actions $upgradePreview $upgradeCase.Harness.ToLowerInvariant() 'Remove').Count -eq $upgradeCase.Skills.Count) "$($upgradeCase.Name) preview did not list every legacy skill file for removal."
+    Assert-True ((Get-Actions $upgradePreview $harnessName 'Remove').Count -eq ($upgradeCase.Skills.Count - 1)) "$($upgradeCase.Name) preview did not list every legacy skill file for removal."
+    $backupEntry = @(Get-Actions $upgradePreview $harnessName 'BackupAndRemove')
+    Assert-True ($backupEntry.Count -eq 1 -and $backupEntry[0].Path -ceq 'skills/wayfinder/SKILL.md') "$($upgradeCase.Name) preview did not plan a backup of the edited legacy file."
 
     & $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -Profile work -Apply | Out-Null
+    $backups = @(Get-ChildItem -LiteralPath (Join-Path $upgradeHome '.agent-standards-backup') -Recurse -File)
+    Assert-True ($backups.Count -eq 1 -and $backups[0].FullName.Replace('\', '/').EndsWith("/$harnessName/skills/wayfinder/SKILL.md") -and [IO.File]::ReadAllText($backups[0].FullName) -ceq 'Edited by hand') "$($upgradeCase.Name) upgrade did not back up the edited legacy file."
     $leftovers = @(Get-ChildItem -LiteralPath (Join-Path $legacyRoot 'skills') -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($legacyRoot.Length + 1).Replace('\', '/') } | Sort-Object)
     Assert-True (($leftovers -join ',') -ceq 'skills/.system/builtin/SKILL.md,skills/grilling/my-notes.md') "$($upgradeCase.Name) upgrade left or removed the wrong legacy files: $($leftovers -join ', ')"
     Assert-True ((Get-Sha (Join-Path $upgradeHome '.agents/skills/wayfinder/SKILL.md')) -ceq (Get-Sha $expectedSkills['skills/wayfinder/SKILL.md'])) "$($upgradeCase.Name) upgrade did not install shared skills."
@@ -376,7 +378,7 @@ foreach ($upgradeCase in $upgradeCases) {
     Assert-True ($upgradedState.version -eq 2 -and @($upgradedState.files).Count -eq 1) "$($upgradeCase.Name) state was not rewritten for instructions only."
     $again = @(& $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -Profile work)
     Assert-True (@($again | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -ne 'Unchanged' }).Count -eq 0) "$($upgradeCase.Name) upgrade is not idempotent."
-    $checks.Add("Version 1 $($upgradeCase.Name) install moves owned skills to ~/.agents and keeps .system and unmanaged files")
+    $checks.Add("Version 1 $($upgradeCase.Name) install moves owned skills to ~/.agents and keeps .system and unmanaged files, backing up edited copies")
 }
 
 $checks | ForEach-Object { "PASS $_" }

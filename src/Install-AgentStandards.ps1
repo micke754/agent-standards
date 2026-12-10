@@ -250,6 +250,7 @@ function Get-TargetPlan {
         throw "State path is not a file: $statePath"
     }
     $baseline = @{}
+    $legacyState = $false
     if ($hasState) {
         $state = Read-Json $statePath
         $version = if ($state.PSObject.Properties['version']) { $state.version } else { $null }
@@ -264,6 +265,7 @@ function Get-TargetPlan {
             if ($missing.Count -gt 0 -or -not $state.PSObject.Properties['overlayRequired'] -or $state.overlayRequired -isnot [bool]) {
                 throw "Unsupported or incomplete installer state at '$statePath'; restore the known baseline before continuing."
             }
+            $legacyState = $true
         }
         else {
             throw "Unsupported or incomplete installer state at '$statePath'; restore the known baseline before continuing."
@@ -319,7 +321,7 @@ function Get-TargetPlan {
         if (-not $hasState -and $exists) { $action = 'AdoptAnd' + $action }
         [pscustomobject]@{
             Target = $Target.Name; Path = $relativePath; Action = $action
-            CurrentHash = $currentHash; DesiredHash = $desiredHash; Destination = $installedPath; Bytes = $desiredBytes
+            CurrentHash = $currentHash; DesiredHash = $desiredHash; Destination = $installedPath; Bytes = $desiredBytes; Backup = $null
         }
     })
 
@@ -334,12 +336,20 @@ function Get-TargetPlan {
             throw "Retired destination is not a file: $installedPath"
         }
         $currentHash = if ($exists) { Get-ContentHash ([IO.File]::ReadAllBytes($installedPath)) } else { $null }
+        $backup = $null
         if ($exists -and $currentHash -ne $baseline[$relativePath]) {
-            throw "Installed drift at retired '$installedPath'; no files changed. Preserve your edits outside the managed path, then delete the file before retrying."
+            # A version 1 skill copy is leaving for ~/.agents, so refusing would block the move forever. Keep the edit in a backup instead.
+            if (-not $legacyState) {
+                throw "Installed drift at retired '$installedPath'; no files changed. Preserve your edits outside the managed path, then delete the file before retrying."
+            }
+            $backup = Join-Path $backupRoot "$($Target.Name)/$relativePath"
+            Assert-PlainPath $backup
+            if (Test-Path -LiteralPath $backup) { throw "Backup destination already exists: $backup" }
         }
+        $action = if (-not $exists) { 'AlreadyRemoved' } elseif ($backup) { 'BackupAndRemove' } else { 'Remove' }
         [pscustomobject]@{
-            Target = $Target.Name; Path = $relativePath; Action = if ($exists) { 'Remove' } else { 'AlreadyRemoved' }
-            CurrentHash = $currentHash; DesiredHash = $null; Destination = $installedPath; Bytes = $null
+            Target = $Target.Name; Path = $relativePath; Action = $action
+            CurrentHash = $currentHash; DesiredHash = $null; Destination = $installedPath; Bytes = $null; Backup = $backup
         }
     })
 
@@ -356,6 +366,7 @@ function Get-TargetPlan {
 }
 
 # Plan every target before writing any, so a refusal anywhere leaves every target untouched.
+$backupRoot = Join-Path $userHome ('.agent-standards-backup/' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ'))
 $plans = @(foreach ($target in $targets) { Get-TargetPlan $target })
 
 # --- Apply -----------------------------------------------------------------
@@ -373,6 +384,10 @@ if ($Apply) {
         foreach ($entry in $plan.Entries) {
             if ($null -eq $entry.DesiredHash) {
                 if ($null -ne $entry.CurrentHash) {
+                    if ($entry.Backup) {
+                        [IO.Directory]::CreateDirectory((Split-Path -Parent $entry.Backup)) | Out-Null
+                        [IO.File]::Copy($entry.Destination, $entry.Backup)
+                    }
                     [IO.File]::Delete($entry.Destination)
                     Remove-EmptySkillFolders $plan.Target.Root (Split-Path -Parent $entry.Destination)
                 }
@@ -389,7 +404,7 @@ if ($Apply) {
     }
 }
 
-$plans | ForEach-Object { $_.Entries } | Select-Object Target, Path, Action, CurrentHash, DesiredHash
+$plans | ForEach-Object { $_.Entries } | Select-Object Target, Path, Action, CurrentHash, DesiredHash, Backup
 [pscustomobject]@{
     Mode = if ($Apply) { 'Applied' } else { 'DryRun' }
     Harnesses = $selectedHarnesses -join ','

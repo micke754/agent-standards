@@ -44,7 +44,7 @@ Each target keeps a SHA-256 baseline in `.agent-standards/state.json` and manage
 
 - Every run plans all targets before writing any. An edited or deleted installed file refuses the whole run without writing anything. Compare it with source and reconcile at source; there is no force, reverse-sync or auto-adopt option.
 - When a source file leaves the catalog, the installer deletes its installed copy if the hash still matches the baseline, then removes skill folders left empty. An edited copy refuses the run.
-- Installs from before `~/.agents` kept skills in `~/.codex/skills` or `~/.copilot/skills`. The first run of this version removes those owned copies the same way, so each harness finds one copy of each skill. Files you added there stay.
+- Installs from before `~/.agents` kept skills in `~/.codex/skills` or `~/.copilot/skills`. The first run of this version removes those owned copies, so each harness finds one copy of each skill. An owned copy you edited is moved to `~/.agent-standards-backup/<UTC timestamp>/<target>/` first, and the dry run lists it as `BackupAndRemove`. Files you added there stay.
 - A failed or interrupted write may need the same reconciliation; installation is not transactional. Do not delete installer state to get past a refusal.
 
 Other files under `~/.copilot/instructions/`, `~/.claude/rules/` and similar folders are unmanaged and still load alongside these. Keep their rules compatible.
