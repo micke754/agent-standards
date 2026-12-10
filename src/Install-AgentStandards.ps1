@@ -1,8 +1,8 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Codex', 'Copilot')]
-    [string] $Harness = 'Codex',
-    [string] $TargetRoot,
+    [ValidateSet('Codex', 'Copilot', 'Claude', 'Pi', 'All')]
+    [string[]] $Harness = @('Codex'),
+    [string] $HomeRoot,
     [string] $OverlayPath,
     [string] $AdoptionFile,
     [switch] $PortableOnly,
@@ -12,7 +12,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 # [IO.Path]::GetFullPath resolves relative paths against the process directory, which differs from the PowerShell location on Windows.
-foreach ($name in 'TargetRoot', 'OverlayPath', 'AdoptionFile') {
+foreach ($name in 'HomeRoot', 'OverlayPath', 'AdoptionFile') {
     $value = Get-Variable -Name $name -ValueOnly
     if ($value) {
         Set-Variable -Name $name -Value $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)
@@ -21,62 +21,33 @@ foreach ($name in 'TargetRoot', 'OverlayPath', 'AdoptionFile') {
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $portableRoot = Join-Path $PSScriptRoot 'portable'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-$initialManagedPaths = @(
-    'AGENTS.md'
-    'skills/domain-modeling/SKILL.md'
-    'skills/grill-with-docs/SKILL.md'
-    'skills/grill-with-docs/agents/openai.yaml'
-    'skills/grilling/SKILL.md'
-    'skills/review-readiness/SKILL.md'
-    'skills/review-readiness/agents/openai.yaml'
-    'skills/wayfinder/SKILL.md'
-    'skills/wayfinder/agents/openai.yaml'
-)
-# Discover the catalog: skills/<category>/<skill>/<file> installs flat to skills/<skill>/<file>. Categories organize source only.
-$managedSources = [ordered]@{ 'AGENTS.md' = 'AGENTS.md' }
-$skillsSource = Join-Path $portableRoot 'skills'
-$catalogFiles = @(Get-ChildItem -LiteralPath $skillsSource -File -Recurse -Force |
-    ForEach-Object { 'skills/' + $_.FullName.Substring($skillsSource.Length + 1).Replace('\', '/') })
-[Array]::Sort($catalogFiles, [StringComparer]::Ordinal)
-$skillCategories = @{}
-foreach ($sourcePath in $catalogFiles) {
-    if ($sourcePath -cmatch '^skills/[^/]+-LICENSE$') {
-        $managedSources[$sourcePath] = $sourcePath
-        continue
-    }
-    if ($sourcePath -cnotmatch '^skills/([^/]+)/([^/]+)/(.+)$') {
-        throw "Catalog file is outside a skills/<category>/<skill>/ folder: $sourcePath"
-    }
-    $category, $skill, $rest = $Matches[1], $Matches[2], $Matches[3]
-    if ($skillCategories.ContainsKey($skill) -and $skillCategories[$skill] -cne $category) {
-        throw "Skill '$skill' exists in both '$($skillCategories[$skill])' and '$category'; skill names must be unique."
-    }
-    $skillCategories[$skill] = $category
-    $managedSources["skills/$skill/$rest"] = $sourcePath
+
+# Where each harness looks. Codex, Copilot and Pi read skills from ~/.agents/skills; Claude Code reads only its own folder, so it gets a copy.
+$harnessLayouts = [ordered]@{
+    codex = @{ EnvVar = 'CODEX_HOME'; Default = '.codex'; Instructions = 'AGENTS.md'; CopySkills = $false }
+    copilot = @{ EnvVar = 'COPILOT_HOME'; Default = '.copilot'; Instructions = 'copilot-instructions.md'; CopySkills = $false }
+    claude = @{ EnvVar = 'CLAUDE_CONFIG_DIR'; Default = '.claude'; Instructions = 'CLAUDE.md'; CopySkills = $true }
+    pi = @{ EnvVar = 'PI_CODING_AGENT_DIR'; Default = '.pi/agent'; Instructions = 'AGENTS.md'; CopySkills = $false }
 }
-foreach ($skill in $skillCategories.Keys) {
-    if (-not $managedSources.Contains("skills/$skill/SKILL.md")) {
-        throw "Skill folder '$($skillCategories[$skill])/$skill' has no SKILL.md."
-    }
+$selectedHarnesses = if ($Harness -contains 'All') { @($harnessLayouts.Keys) } else {
+    @($harnessLayouts.Keys | Where-Object { $Harness -contains $_ })
 }
 
-# Copilot reads user-level instructions from copilot-instructions.md and invocation policy from SKILL.md frontmatter, so Codex UI metadata is not installed there.
-$instructionsPath = 'AGENTS.md'
-if ($Harness -eq 'Copilot') {
-    $instructionsPath = 'copilot-instructions.md'
-    $codexSources = $managedSources
-    $managedSources = [ordered]@{}
-    foreach ($relativePath in $codexSources.Keys) {
-        if ($relativePath -like '*/agents/openai.yaml') { continue }
-        $destination = if ($relativePath -eq 'AGENTS.md') { $instructionsPath } else { $relativePath }
-        $managedSources[$destination] = $codexSources[$relativePath]
-    }
-    $initialManagedPaths = @($instructionsPath)
+# Version 1 installs predate ~/.agents and kept skills under ~/.codex or ~/.copilot. Their baselines must still list these paths.
+$legacyInitialPaths = @{
+    codex = @(
+        'AGENTS.md'
+        'skills/domain-modeling/SKILL.md'
+        'skills/grill-with-docs/SKILL.md'
+        'skills/grill-with-docs/agents/openai.yaml'
+        'skills/grilling/SKILL.md'
+        'skills/review-readiness/SKILL.md'
+        'skills/review-readiness/agents/openai.yaml'
+        'skills/wayfinder/SKILL.md'
+        'skills/wayfinder/agents/openai.yaml'
+    )
+    copilot = @('copilot-instructions.md')
 }
-if (-not $TargetRoot) {
-    $TargetRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.' + $Harness.ToLowerInvariant())
-}
-$managedPaths = @($managedSources.Keys)
 
 function Get-ContentHash {
     param([byte[]] $Bytes)
@@ -107,10 +78,21 @@ function Assert-PlainPath {
     }
 }
 
+function Assert-NoOverlap {
+    param([string] $Root)
+    $source = [IO.Path]::GetFullPath($sourceRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $target = $Root.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if ($target.Equals($source, [StringComparison]::OrdinalIgnoreCase) -or
+        $target.StartsWith($source + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+        $source.StartsWith($target + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Source and target directories must not overlap: $Root"
+    }
+}
+
 function Remove-EmptySkillFolders {
     # Walk up from a removed file and delete folders left empty, stopping at the skills root. Folders holding anything else stay.
-    param([string] $Folder)
-    $skillsRoot = [IO.Path]::GetFullPath((Join-Path $TargetRoot 'skills'))
+    param([string] $Root, [string] $Folder)
+    $skillsRoot = [IO.Path]::GetFullPath((Join-Path $Root 'skills'))
     $current = [IO.Path]::GetFullPath($Folder)
     while ($current.StartsWith($skillsRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal) -and
         (Test-Path -LiteralPath $current -PathType Container) -and
@@ -120,45 +102,64 @@ function Remove-EmptySkillFolders {
     }
 }
 
-function Read-HashInventory {
-    # State may list skill files the catalog no longer has, so they can be removed; adoption may name only current paths.
-    param([string] $Path, [switch] $AllowRetiredSkills)
-    try {
-        $document = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
-        $inventory = @{}
-        foreach ($entry in $document.files) {
-            $retiredSkill = $AllowRetiredSkills -and $entry.path -cmatch '^skills(/(?!\.\.?(/|$))[A-Za-z0-9._-]+)+$'
-            if (($entry.path -cnotin $managedPaths -and -not $retiredSkill) -or $inventory.ContainsKey($entry.path) -or
-                $entry.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
-                throw 'Expected unique allowlisted paths and SHA-256 values.'
-            }
-            $inventory[$entry.path] = $entry.sha256.ToLowerInvariant()
-        }
-        return @{ Document = $document; Hashes = $inventory }
+function Read-Json {
+    param([string] $Path)
+    try { return [IO.File]::ReadAllText($Path) | ConvertFrom-Json }
+    catch { throw "Invalid inventory '$Path': $($_.Exception.Message)" }
+}
+
+function Test-HashEntry {
+    param($Entry)
+    return $Entry.PSObject.Properties['path'] -and $Entry.PSObject.Properties['sha256'] -and
+        $Entry.path -is [string] -and $Entry.sha256 -match '^[a-fA-F0-9]{64}$'
+}
+
+# --- Catalog ---------------------------------------------------------------
+# skills/<category>/<skill>/<file> installs flat to skills/<skill>/<file>. Categories organize source only.
+$skillSources = [ordered]@{}
+$skillsSource = Join-Path $portableRoot 'skills'
+$catalogFiles = @(Get-ChildItem -LiteralPath $skillsSource -File -Recurse -Force |
+    ForEach-Object { 'skills/' + $_.FullName.Substring($skillsSource.Length + 1).Replace('\', '/') })
+[Array]::Sort($catalogFiles, [StringComparer]::Ordinal)
+$skillCategories = @{}
+foreach ($sourcePath in $catalogFiles) {
+    if ($sourcePath -cmatch '^skills/[^/]+-LICENSE$') {
+        $skillSources[$sourcePath] = Join-Path $portableRoot $sourcePath
+        continue
     }
-    catch {
-        throw "Invalid inventory '$Path': $($_.Exception.Message)"
+    if ($sourcePath -cnotmatch '^skills/([^/]+)/([^/]+)/(.+)$') {
+        throw "Catalog file is outside a skills/<category>/<skill>/ folder: $sourcePath"
+    }
+    $category, $skill, $rest = $Matches[1], $Matches[2], $Matches[3]
+    if ($skillCategories.ContainsKey($skill) -and $skillCategories[$skill] -cne $category) {
+        throw "Skill '$skill' exists in both '$($skillCategories[$skill])' and '$category'; skill names must be unique."
+    }
+    $skillCategories[$skill] = $category
+    $skillSources["skills/$skill/$rest"] = Join-Path $portableRoot $sourcePath
+}
+foreach ($skill in $skillCategories.Keys) {
+    $skillFile = "skills/$skill/SKILL.md"
+    if (-not $skillSources.Contains($skillFile)) {
+        throw "Skill folder '$($skillCategories[$skill])/$skill' has no SKILL.md."
+    }
+    # Codex reads invocation policy from agents/openai.yaml; the other harnesses read SKILL.md frontmatter. They must agree.
+    $metadata = "skills/$skill/agents/openai.yaml"
+    $codexManual = $skillSources.Contains($metadata) -and
+        [IO.File]::ReadAllText($skillSources[$metadata]) -match 'allow_implicit_invocation:\s*false'
+    $frontmatter = [regex]::Match([IO.File]::ReadAllText($skillSources[$skillFile]), '\A---\r?\n[\s\S]*?\r?\n---').Value
+    $otherManual = $frontmatter -match '(?m)^disable-model-invocation:\s*true\s*$'
+    if ($codexManual -ne $otherManual) {
+        throw "Skill '$skill' invocation policy differs: agents/openai.yaml allow_implicit_invocation: false requires SKILL.md disable-model-invocation: true, and the reverse."
     }
 }
 
-$TargetRoot = [IO.Path]::GetFullPath($TargetRoot)
-$sourceFull = [IO.Path]::GetFullPath($sourceRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-$targetFull = $TargetRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
-if ($targetFull.Equals($sourceFull, [StringComparison]::OrdinalIgnoreCase) -or
-    $targetFull.StartsWith($sourceFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
-    $sourceFull.StartsWith($targetFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Source and target directories must not overlap.'
-}
-Assert-PlainPath $TargetRoot
-if ((Test-Path -LiteralPath $TargetRoot) -and -not (Test-Path -LiteralPath $TargetRoot -PathType Container)) {
-    throw "Target is not a directory: $TargetRoot"
-}
-
-# The local overlay is optional: an explicit -OverlayPath must exist, the default is used only when present, and -PortableOnly skips it.
-$useOverlay = $false
+# --- Instructions ----------------------------------------------------------
 if ($PortableOnly -and $OverlayPath) {
     throw 'Choose an overlay or -PortableOnly, not both.'
 }
+# The local overlay is optional: an explicit -OverlayPath must exist, the default is used only when present, and -PortableOnly skips it.
+$useOverlay = $false
+$overlayText = $null
 if (-not $PortableOnly) {
     $explicitOverlay = [bool]$OverlayPath
     if (-not $explicitOverlay) {
@@ -178,142 +179,229 @@ if (-not $PortableOnly) {
     }
 }
 
-$statePath = Join-Path $TargetRoot '.agent-standards/state.json'
-Assert-PlainPath $statePath
-$baseline = @{}
-$hasState = Test-Path -LiteralPath $statePath -PathType Leaf
-if ((Test-Path -LiteralPath $statePath) -and -not $hasState) {
-    throw "State path is not a file: $statePath"
+# The writing rules come from the unslop skill, so /unslop and the always-on rules cannot drift apart.
+if (-not $skillSources.Contains('skills/unslop/SKILL.md')) {
+    throw 'The catalog must contain skills/<category>/unslop/SKILL.md; installed instructions include its rules.'
 }
-if ($hasState) {
-    $state = Read-HashInventory $statePath -AllowRetiredSkills
-    $missingInitialPaths = @($initialManagedPaths | Where-Object { -not $state.Hashes.ContainsKey($_) })
-    if ($state.Document.version -ne 1 -or $missingInitialPaths.Count -gt 0 -or
-        $state.Document.overlayRequired -isnot [bool]) {
-        throw 'Unsupported or incomplete installer state; restore the known baseline before continuing.'
+$unslopBody = [IO.File]::ReadAllText($skillSources['skills/unslop/SKILL.md']) -replace '\A---\r?\n[\s\S]*?\r?\n---\r?\n', ''
+$writingRules = "## Writing rules`n`nApply the unslop rules below to all prose you write: replies, documents, comments, commit message bodies and pull request text. The Communication section's exceptions take precedence. The ``unslop`` skill holds the same rules for rewriting a specific text.`n`n" +
+    ($unslopBody.Trim() -creplace '(?m)^#', '###')
+
+function Get-InstructionsBytes {
+    # Instructions = shared standards, this harness's section, the writing rules, then the local overlay.
+    param([string] $Name)
+    $parts = @([IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')))
+    $section = Join-Path $PSScriptRoot "harness/$Name.md"
+    Assert-PlainPath $section
+    if (Test-Path -LiteralPath $section -PathType Leaf) { $parts += [IO.File]::ReadAllText($section) }
+    $parts += $writingRules
+    if ($useOverlay) { $parts += $overlayText }
+    # The comma keeps PowerShell from unrolling the byte array into the pipeline.
+    return , $utf8.GetBytes((@($parts | ForEach-Object { $_.Trim() }) -join "`n`n") + "`n")
+}
+
+# --- Targets ---------------------------------------------------------------
+$userHome = if ($HomeRoot) { $HomeRoot } else { [Environment]::GetFolderPath('UserProfile') }
+function Get-TargetRoot {
+    # Harness environment variables apply only to real installs; -HomeRoot keeps test runs inside their temporary home.
+    param([hashtable] $Layout)
+    $fromEnvironment = if ($Layout.EnvVar -and -not $HomeRoot) { [Environment]::GetEnvironmentVariable($Layout.EnvVar) }
+    $root = if ($fromEnvironment) { $fromEnvironment } else { Join-Path $userHome $Layout.Default }
+    return [IO.Path]::GetFullPath($root)
+}
+
+$skillFiles = [ordered]@{}
+foreach ($path in $skillSources.Keys) { $skillFiles[$path] = $skillSources[$path] }
+
+$targets = @([pscustomobject]@{ Name = 'agents'; Root = [IO.Path]::GetFullPath((Join-Path $userHome '.agents')); Files = $skillFiles; Overlay = $false })
+foreach ($name in $selectedHarnesses) {
+    $layout = $harnessLayouts[$name]
+    $files = [ordered]@{ $layout.Instructions = (Get-InstructionsBytes $name) }
+    if ($layout.CopySkills) { foreach ($path in $skillFiles.Keys) { $files[$path] = $skillFiles[$path] } }
+    $targets += [pscustomobject]@{ Name = $name; Root = (Get-TargetRoot $layout); Files = $files; Overlay = $useOverlay }
+}
+$rootOwners = @{}
+foreach ($target in $targets) {
+    if ($rootOwners.ContainsKey($target.Root)) {
+        throw "Targets '$($rootOwners[$target.Root])' and '$($target.Name)' resolve to the same folder: $($target.Root)"
     }
-    $baseline = $state.Hashes
-    if ($AdoptionFile) {
-        throw '-AdoptionFile is only for initial adoption, never for overriding a baseline.'
+    $rootOwners[$target.Root] = $target.Name
+    Assert-NoOverlap $target.Root
+    Assert-PlainPath $target.Root
+    if ((Test-Path -LiteralPath $target.Root) -and -not (Test-Path -LiteralPath $target.Root -PathType Container)) {
+        throw "Target is not a directory: $($target.Root)"
     }
 }
+
+# --- Adoption --------------------------------------------------------------
 $adoption = @{}
 if ($AdoptionFile) {
     Assert-PlainPath $AdoptionFile
-    $adoption = (Read-HashInventory ([IO.Path]::GetFullPath($AdoptionFile))).Hashes
-}
-
-$plan = foreach ($relativePath in $managedPaths) {
-    $sourcePath = Join-Path $portableRoot $managedSources[$relativePath]
-    $installedPath = Join-Path $TargetRoot $relativePath
-    Assert-PlainPath $sourcePath
-    Assert-PlainPath $installedPath
-    $desiredBytes = [IO.File]::ReadAllBytes($sourcePath)
-    if ($relativePath -eq $instructionsPath) {
-        # Instructions = shared standards, then this harness's section, then the local overlay.
-        $parts = @($utf8.GetString($desiredBytes))
-        $harnessSection = Join-Path $PSScriptRoot ('harness/' + $Harness.ToLowerInvariant() + '.md')
-        Assert-PlainPath $harnessSection
-        if (Test-Path -LiteralPath $harnessSection -PathType Leaf) { $parts += [IO.File]::ReadAllText($harnessSection) }
-        if ($useOverlay) { $parts += $overlayText }
-        $desiredBytes = $utf8.GetBytes((@($parts | ForEach-Object { $_.Trim() }) -join "`n`n") + "`n")
-    }
-    $desiredHash = Get-ContentHash $desiredBytes
-    $exists = Test-Path -LiteralPath $installedPath -PathType Leaf
-    if ((Test-Path -LiteralPath $installedPath) -and -not $exists) {
-        throw "Managed destination is not a file: $installedPath"
-    }
-    $currentHash = if ($exists) { Get-ContentHash ([IO.File]::ReadAllBytes($installedPath)) } else { $null }
-    if ($baseline.ContainsKey($relativePath)) {
-        if ($currentHash -ne $baseline[$relativePath]) {
-            throw "Installed drift at '$relativePath'; no files changed. Compare with the baseline and reconcile explicitly at source."
+    $document = Read-Json $AdoptionFile
+    foreach ($entry in @($document.files)) {
+        $owner = @($targets | Where-Object { $entry.PSObject.Properties['target'] -and $_.Name -ceq $entry.target })
+        if (-not (Test-HashEntry $entry) -or $owner.Count -ne 1 -or -not $owner[0].Files.Contains($entry.path) -or
+            $adoption.ContainsKey("$($entry.target)|$($entry.path)")) {
+            throw "Invalid inventory '$AdoptionFile': each entry needs a selected target, one of its managed paths and a SHA-256 value."
         }
-    }
-    elseif ($exists) {
-        if ($hasState) {
-            throw "Newly managed destination '$relativePath' already exists; no files changed. Preserve it outside the managed path and reconcile explicitly at source before retrying."
-        }
-        if (-not $adoption.ContainsKey($relativePath) -or $adoption[$relativePath] -ne $currentHash) {
-            throw "Unowned installed file '$relativePath'; explicit reviewed SHA-256 adoption required. No files changed."
-        }
-    }
-    elseif ($adoption.ContainsKey($relativePath)) {
-        throw "Adoption expected an existing file at '$relativePath'; no files changed."
-    }
-    $action = if (-not $exists) { 'Create' } elseif ($currentHash -ne $desiredHash) { 'Update' } else { 'Unchanged' }
-    if (-not $hasState -and $exists) { $action = 'AdoptAnd' + $action }
-    [pscustomobject]@{
-        Path = $relativePath
-        Action = $action
-        CurrentHash = $currentHash
-        DesiredHash = $desiredHash
-        Destination = $installedPath
-        Bytes = $desiredBytes
+        $adoption["$($entry.target)|$($entry.path)"] = $entry.sha256.ToLowerInvariant()
     }
 }
 
-# Owned files whose source left the catalog are removed, so a deleted or renamed skill cannot linger. Edited copies refuse the run like any drift.
-$retiredPaths = @($baseline.Keys | Where-Object { $_ -cnotin $managedPaths })
-[Array]::Sort($retiredPaths, [StringComparer]::Ordinal)
-$plan = @($plan) + @(foreach ($relativePath in $retiredPaths) {
-    $installedPath = Join-Path $TargetRoot $relativePath
-    Assert-PlainPath $installedPath
-    $exists = Test-Path -LiteralPath $installedPath -PathType Leaf
-    if ((Test-Path -LiteralPath $installedPath) -and -not $exists) {
-        throw "Retired destination is not a file: $installedPath"
+# --- Plan ------------------------------------------------------------------
+function Get-TargetPlan {
+    param($Target)
+    $statePath = Join-Path $Target.Root '.agent-standards/state.json'
+    Assert-PlainPath $statePath
+    $hasState = Test-Path -LiteralPath $statePath -PathType Leaf
+    if ((Test-Path -LiteralPath $statePath) -and -not $hasState) {
+        throw "State path is not a file: $statePath"
     }
-    $currentHash = if ($exists) { Get-ContentHash ([IO.File]::ReadAllBytes($installedPath)) } else { $null }
-    if ($exists -and $currentHash -ne $baseline[$relativePath]) {
-        throw "Installed drift at retired '$relativePath'; no files changed. Preserve your edits outside the managed path, then delete the file before retrying."
+    $baseline = @{}
+    if ($hasState) {
+        $state = Read-Json $statePath
+        $version = if ($state.PSObject.Properties['version']) { $state.version } else { $null }
+        if ($version -eq 2) {
+            if (-not $state.PSObject.Properties['target'] -or $state.target -cne $Target.Name) {
+                throw "State at '$statePath' belongs to another target; expected '$($Target.Name)'."
+            }
+        }
+        elseif ($version -eq 1 -and $legacyInitialPaths.ContainsKey($Target.Name)) {
+            $legacyPaths = @($state.files | ForEach-Object { $_.path })
+            $missing = @($legacyInitialPaths[$Target.Name] | Where-Object { $_ -cnotin $legacyPaths })
+            if ($missing.Count -gt 0 -or -not $state.PSObject.Properties['overlayRequired'] -or $state.overlayRequired -isnot [bool]) {
+                throw "Unsupported or incomplete installer state at '$statePath'; restore the known baseline before continuing."
+            }
+        }
+        else {
+            throw "Unsupported or incomplete installer state at '$statePath'; restore the known baseline before continuing."
+        }
+        foreach ($entry in @($state.files)) {
+            # State may also list skill files the catalog no longer has, so they can be removed.
+            $retiredSkill = (Test-HashEntry $entry) -and $entry.path -cmatch '^skills(/(?!\.\.?(/|$))[A-Za-z0-9._-]+)+$'
+            if (-not (Test-HashEntry $entry) -or (-not $Target.Files.Contains($entry.path) -and -not $retiredSkill) -or
+                $baseline.ContainsKey($entry.path)) {
+                throw "Invalid inventory '$statePath': expected unique managed paths and SHA-256 values."
+            }
+            $baseline[$entry.path] = $entry.sha256.ToLowerInvariant()
+        }
+        if ($AdoptionFile -and @($adoption.Keys | Where-Object { $_.StartsWith("$($Target.Name)|") }).Count -gt 0) {
+            throw "-AdoptionFile is only for initial adoption, never for overriding a baseline ($($Target.Name))."
+        }
     }
-    [pscustomobject]@{
-        Path = $relativePath
-        Action = if ($exists) { 'Remove' } else { 'AlreadyRemoved' }
-        CurrentHash = $currentHash
-        DesiredHash = $null
-        Destination = $installedPath
-        Bytes = $null
-    }
-})
 
-$stateEntries = @($plan | Where-Object { $null -ne $_.DesiredHash } | ForEach-Object { [ordered]@{ path = $_.Path; sha256 = $_.DesiredHash } })
-$stateText = ([ordered]@{ version = 1; overlayRequired = $useOverlay; files = $stateEntries } | ConvertTo-Json -Depth 5) + "`n"
-$stateBytes = $utf8.GetBytes($stateText)
-$stateChanged = -not $hasState -or (Get-ContentHash ([IO.File]::ReadAllBytes($statePath))) -ne (Get-ContentHash $stateBytes)
+    $entries = @(foreach ($relativePath in $Target.Files.Keys) {
+        # A string value is a source file path; anything else is composed content.
+        $value = $Target.Files[$relativePath]
+        if ($value -is [string]) {
+            Assert-PlainPath $value
+            $desiredBytes = [IO.File]::ReadAllBytes($value)
+        }
+        else { $desiredBytes = [byte[]]$value }
+        $installedPath = Join-Path $Target.Root $relativePath
+        Assert-PlainPath $installedPath
+        $desiredHash = Get-ContentHash $desiredBytes
+        $exists = Test-Path -LiteralPath $installedPath -PathType Leaf
+        if ((Test-Path -LiteralPath $installedPath) -and -not $exists) {
+            throw "Managed destination is not a file: $installedPath"
+        }
+        $currentHash = if ($exists) { Get-ContentHash ([IO.File]::ReadAllBytes($installedPath)) } else { $null }
+        $adoptionKey = "$($Target.Name)|$relativePath"
+        if ($baseline.ContainsKey($relativePath)) {
+            if ($currentHash -ne $baseline[$relativePath]) {
+                throw "Installed drift at '$installedPath'; no files changed. Compare with the baseline and reconcile explicitly at source."
+            }
+        }
+        elseif ($exists) {
+            if ($hasState) {
+                throw "Newly managed destination '$installedPath' already exists; no files changed. Preserve it outside the managed path and reconcile explicitly at source before retrying."
+            }
+            if (-not $adoption.ContainsKey($adoptionKey) -or $adoption[$adoptionKey] -ne $currentHash) {
+                throw "Unowned installed file '$installedPath'; explicit reviewed SHA-256 adoption required. No files changed."
+            }
+        }
+        elseif ($adoption.ContainsKey($adoptionKey)) {
+            throw "Adoption expected an existing file at '$installedPath'; no files changed."
+        }
+        $action = if (-not $exists) { 'Create' } elseif ($currentHash -ne $desiredHash) { 'Update' } else { 'Unchanged' }
+        if (-not $hasState -and $exists) { $action = 'AdoptAnd' + $action }
+        [pscustomobject]@{
+            Target = $Target.Name; Path = $relativePath; Action = $action
+            CurrentHash = $currentHash; DesiredHash = $desiredHash; Destination = $installedPath; Bytes = $desiredBytes
+        }
+    })
 
+    # Owned files no longer managed here are removed: a deleted or renamed skill, or skills from a version 1 install that now live in ~/.agents.
+    $retiredPaths = @($baseline.Keys | Where-Object { -not $Target.Files.Contains($_) })
+    [Array]::Sort($retiredPaths, [StringComparer]::Ordinal)
+    $entries += @(foreach ($relativePath in $retiredPaths) {
+        $installedPath = Join-Path $Target.Root $relativePath
+        Assert-PlainPath $installedPath
+        $exists = Test-Path -LiteralPath $installedPath -PathType Leaf
+        if ((Test-Path -LiteralPath $installedPath) -and -not $exists) {
+            throw "Retired destination is not a file: $installedPath"
+        }
+        $currentHash = if ($exists) { Get-ContentHash ([IO.File]::ReadAllBytes($installedPath)) } else { $null }
+        if ($exists -and $currentHash -ne $baseline[$relativePath]) {
+            throw "Installed drift at retired '$installedPath'; no files changed. Preserve your edits outside the managed path, then delete the file before retrying."
+        }
+        [pscustomobject]@{
+            Target = $Target.Name; Path = $relativePath; Action = if ($exists) { 'Remove' } else { 'AlreadyRemoved' }
+            CurrentHash = $currentHash; DesiredHash = $null; Destination = $installedPath; Bytes = $null
+        }
+    })
+
+    $stateEntries = @($entries | Where-Object { $null -ne $_.DesiredHash } | ForEach-Object { [ordered]@{ path = $_.Path; sha256 = $_.DesiredHash } })
+    $stateText = ([ordered]@{ version = 2; target = $Target.Name; overlayRequired = $Target.Overlay; files = $stateEntries } | ConvertTo-Json -Depth 5) + "`n"
+    $stateBytes = $utf8.GetBytes($stateText)
+    return [pscustomobject]@{
+        Target = $Target
+        Entries = $entries
+        StatePath = $statePath
+        StateBytes = $stateBytes
+        StateChanged = -not $hasState -or (Get-ContentHash ([IO.File]::ReadAllBytes($statePath))) -ne (Get-ContentHash $stateBytes)
+    }
+}
+
+# Plan every target before writing any, so a refusal anywhere leaves every target untouched.
+$plans = @(foreach ($target in $targets) { Get-TargetPlan $target })
+
+# --- Apply -----------------------------------------------------------------
 if ($Apply) {
-    foreach ($entry in $plan) {
+    foreach ($entry in @($plans | ForEach-Object { $_.Entries })) {
         Assert-PlainPath $entry.Destination
         $presentHash = if (Test-Path -LiteralPath $entry.Destination -PathType Leaf) {
             Get-ContentHash ([IO.File]::ReadAllBytes($entry.Destination))
         } else { $null }
         if ($presentHash -ne $entry.CurrentHash) {
-            throw "Destination changed during planning: $($entry.Path). No files changed."
+            throw "Destination changed during planning: $($entry.Destination). No files changed."
         }
     }
-    foreach ($entry in $plan) {
-        if ($null -eq $entry.DesiredHash) {
-            if ($null -ne $entry.CurrentHash) {
-                [IO.File]::Delete($entry.Destination)
-                Remove-EmptySkillFolders (Split-Path -Parent $entry.Destination)
+    foreach ($plan in $plans) {
+        foreach ($entry in $plan.Entries) {
+            if ($null -eq $entry.DesiredHash) {
+                if ($null -ne $entry.CurrentHash) {
+                    [IO.File]::Delete($entry.Destination)
+                    Remove-EmptySkillFolders $plan.Target.Root (Split-Path -Parent $entry.Destination)
+                }
+            }
+            elseif ($entry.CurrentHash -ne $entry.DesiredHash) {
+                [IO.Directory]::CreateDirectory((Split-Path -Parent $entry.Destination)) | Out-Null
+                [IO.File]::WriteAllBytes($entry.Destination, $entry.Bytes)
             }
         }
-        elseif ($entry.CurrentHash -ne $entry.DesiredHash) {
-            [IO.Directory]::CreateDirectory((Split-Path -Parent $entry.Destination)) | Out-Null
-            [IO.File]::WriteAllBytes($entry.Destination, $entry.Bytes)
+        if ($plan.StateChanged) {
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $plan.StatePath)) | Out-Null
+            [IO.File]::WriteAllBytes($plan.StatePath, $plan.StateBytes)
         }
-    }
-    if ($stateChanged) {
-        [IO.Directory]::CreateDirectory((Split-Path -Parent $statePath)) | Out-Null
-        [IO.File]::WriteAllBytes($statePath, $stateBytes)
     }
 }
 
-$plan | Select-Object Path, Action, CurrentHash, DesiredHash
+$plans | ForEach-Object { $_.Entries } | Select-Object Target, Path, Action, CurrentHash, DesiredHash
 [pscustomobject]@{
     Mode = if ($Apply) { 'Applied' } else { 'DryRun' }
-    Harness = $Harness
-    TargetRoot = $TargetRoot
-    StateChanged = $stateChanged
+    Harnesses = $selectedHarnesses -join ','
+    Targets = @($plans | ForEach-Object { "$($_.Target.Name)=$($_.Target.Root)" }) -join '; '
+    StateChanged = [bool]@($plans | Where-Object StateChanged).Count
     Overlay = if ($useOverlay) { $OverlayPath } else { 'None' }
 }

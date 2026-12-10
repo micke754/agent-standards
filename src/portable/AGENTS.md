@@ -2,7 +2,7 @@
 
 ## Communication
 
-Lead with the result, then the reason and any necessary next step. Skip filler and repeated context. Keep commands, identifiers and quoted errors exact; preserve material evidence, uncertainty and safety warnings. Expand when asked or when brevity would obscure the point.
+Lead with the result, then the reason and any necessary next step. Skip repeated context. Keep commands, identifiers, quoted errors and text the user asked to reproduce exactly as they are; an established file or project style, including a commit convention, wins over the writing rules. Preserve material evidence, uncertainty and safety warnings; a material uncertainty or safety warning is not a hedge. Expand when asked or when brevity would obscure the point.
 
 ## Git
 

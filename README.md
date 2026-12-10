@@ -1,32 +1,53 @@
 # Agent standards
 
-Portable personal agent instructions and skills. Start with [the global standards](src/portable/AGENTS.md); [the PowerShell installer](src/Install-AgentStandards.ps1) installs them, followed by the selected harness's section from `src/harness/<harness>.md` when one exists, plus every file under `src/portable/skills/<category>/<skill>/`. [Codex](src/harness/codex.md) adds its work-routing rules. It manages only those files and `.agent-standards/state.json` beneath the target. It never copies the rest of `.codex`, runs Git, or installs system skills. It deletes only files it installed whose source has left the catalog.
+Personal agent instructions and skills, versioned together and installed for Codex, GitHub Copilot, Claude Code and Pi on Windows, macOS and Linux.
 
-## Edit and install
+Start with [the shared standards](src/portable/AGENTS.md). The skills live in [engineering](src/portable/skills/engineering/) and [productivity](src/portable/skills/productivity/). [The installer](src/Install-AgentStandards.ps1) builds each harness's instructions file and copies the skills to where the harnesses look. Installed copies are outputs: edit the source here and reinstall.
 
-Edit [the global standards](src/portable/AGENTS.md) or the skill folders under [engineering](src/portable/skills/engineering/) and [productivity](src/portable/skills/productivity/), including their existing UI metadata and supporting resources. Installed copies are outputs, not the source. Run from this checkout in PowerShell:
+## What gets installed where
+
+| Target | Folder | Installed files |
+|---|---|---|
+| Shared skills | `~/.agents` | `skills/<skill>/`, read by Codex, Copilot and Pi |
+| Codex | `~/.codex`, or `CODEX_HOME` | `AGENTS.md` |
+| GitHub Copilot | `~/.copilot`, or `COPILOT_HOME` | `copilot-instructions.md` |
+| Claude Code | `~/.claude`, or `CLAUDE_CONFIG_DIR` | `CLAUDE.md` and a copy of `skills/<skill>/`, because Claude Code does not read `~/.agents` |
+| Pi | `~/.pi/agent`, or `PI_CODING_AGENT_DIR` | `AGENTS.md` |
+
+Each instructions file has these parts, in order:
+
+1. [The shared standards](src/portable/AGENTS.md).
+2. The harness section from `src/harness/<harness>.md`, if one exists. [Codex](src/harness/codex.md) adds worker delegation and review routing.
+3. The writing rules, read from the [unslop skill](src/portable/skills/productivity/unslop/SKILL.md) at install time. The `unslop` skill also installs, so it can rewrite a specific text on request.
+4. The local overlay, if any.
+
+Skills install flat: `src/portable/skills/<category>/<skill>/<file>` becomes `skills/<skill>/<file>`. Categories organize source only. The installer refuses a skill name used in two categories, a skill folder without `SKILL.md`, and any file outside a skill folder except a `*-LICENSE` file at the skills root. Cross-skill relative links target the flat installed layout, so they may not resolve in the source tree.
+
+Codex reads invocation policy from `agents/openai.yaml`; the other harnesses read `SKILL.md` frontmatter. The installer refuses a skill whose `allow_implicit_invocation: false` and `disable-model-invocation: true` disagree.
+
+## Install
+
+Run from this checkout in PowerShell 7 (`pwsh`):
 
 ```powershell
-./src/Install-AgentStandards.ps1
-./src/Install-AgentStandards.ps1 -Apply
+./src/Install-AgentStandards.ps1 -Harness All
+./src/Install-AgentStandards.ps1 -Harness All -Apply
 ```
 
-The default is a read-only dry run. `-Apply` is required for every write. The default destination is the current user's `.codex`; `-TargetRoot` supports an isolated restore. Every run preflights all managed files against the last installed SHA-256 baseline, even when an installed edit happens to match the new source. Independent edits or deletions are refused without writing anything. Compare and reconcile them explicitly at source; there is no force, reverse-sync or auto-adopt option. When a source file leaves the catalog, the installer deletes its installed copy if the hash still matches the baseline, then removes skill folders left empty; an edited copy refuses the run. Back up any independent work before manually restoring an installed baseline. Failed/interrupted writes may require that same explicit reconciliation; installation is not transactional.
+`-Harness` takes `Codex`, `Copilot`, `Claude`, `Pi` or `All`, alone or as a list such as `-Harness Codex,Pi`. The default is `Codex`. Shared skills install on every run. Start a new session afterwards; running sessions do not reload instructions.
 
-The categories organize source only. Every file in `skills/<category>/<skill>/` installs to `skills/<skill>/`, and existing state keys and hashes still match, so regrouping source requires no baseline reset or adoption. The installer refuses a skill name used in two categories, a skill folder without `SKILL.md`, and any file outside a skill folder except a `*-LICENSE` file at the skills root. Skill contents and global-instruction links still target that flat installed layout, so cross-skill relative links may not resolve in the grouped source tree. Use the source links here to browse it. The shared upstream license remains at the skills root.
+The default is a dry run that lists every planned `Create`, `Update`, `Remove` and `Unchanged` file. `-Apply` is required for every write. `-HomeRoot` installs into another folder instead of your home, for a test or an isolated restore; it ignores the harness environment variables.
 
-### GitHub Copilot
+## Ownership and safety
 
-Pass `-Harness Copilot` to install the same standards for the Copilot harness (VS Code, Copilot CLI and the Copilot app). The default destination becomes the current user's `.copilot`; the global standards plus any overlay are written to `copilot-instructions.md`, Copilot's user-level counterpart to Codex's `AGENTS.md`. Skills install to the same flat `skills/<name>/` layout. `agents/openai.yaml` is Codex UI metadata and is not installed; Copilot reads invocation policy from `SKILL.md` frontmatter instead, so every skill with `allow_implicit_invocation: false` must also declare `disable-model-invocation: true`. The installer checks enforce that parity.
+Each target keeps a SHA-256 baseline in `.agent-standards/state.json` and manages only the files listed there. The installer never copies configuration, credentials, sessions or logs, never runs Git, and never touches bundled system skills such as `~/.codex/skills/.system`.
 
-```powershell
-./src/Install-AgentStandards.ps1 -Harness Copilot
-./src/Install-AgentStandards.ps1 -Harness Copilot -Apply
-```
+- Every run plans all targets before writing any. An edited or deleted installed file refuses the whole run without writing anything. Compare it with source and reconcile at source; there is no force, reverse-sync or auto-adopt option.
+- When a source file leaves the catalog, the installer deletes its installed copy if the hash still matches the baseline, then removes skill folders left empty. An edited copy refuses the run.
+- Installs from before `~/.agents` kept skills in `~/.codex/skills` or `~/.copilot/skills`. The first run of this version removes those owned copies the same way, so each harness finds one copy of each skill. Files you added there stay.
+- A failed or interrupted write may need the same reconciliation; installation is not transactional. Do not delete installer state to get past a refusal.
 
-Each harness keeps its own state under its own target root and refuses a target whose baseline belongs to the other harness. Other files under `.copilot/instructions/` and `.copilot/skills/` are unmanaged and still load alongside these; keep their rules compatible. Start a new session after installing; running sessions do not reload instructions.
-
-Existing nine-file and 62-file engineering baselines can upgrade without resetting state: recorded files must still match their hashes, and newly managed paths must be absent. A collision at a newly managed path refuses the entire run. Preserve that file outside the managed path and reconcile any intended changes at source before retrying; do not delete installer state to bypass ownership checks.
+Other files under `~/.copilot/instructions/`, `~/.claude/rules/` and similar folders are unmanaged and still load alongside these. Keep their rules compatible.
 
 ## Imported upstream skills
 
@@ -38,23 +59,26 @@ These are upstream workflow references, not a change to global or harness-specif
 
 [Unslop](src/portable/skills/productivity/unslop/SKILL.md) comes from Lauren Tan's pstack plugin in [`cursor/plugins`](https://github.com/cursor/plugins/tree/2f87c854fe3e2fcda44ca86b46ede35aad3c46b7/pstack/skills/unslop) at revision `2f87c854fe3e2fcda44ca86b46ede35aad3c46b7`, unchanged. Its [MIT license](src/portable/skills/productivity/unslop/LICENSE) installs with the skill. The local `agents/openai.yaml` mirrors its upstream `disable-model-invocation: true` for Codex.
 
-## Local rules and clean restore
+## Local rules
 
-`.local/AGENTS.overlay.md` is optional, ignored by Git, and appended to the installed global instructions when present. Machine-specific rules cover only the restrictions on running Python and the Databricks CLI locally. Back up the overlay separately in an approved local location; a source checkout alone cannot restore it. Worker delegation and review routing are Codex-specific and live in [the Codex section](src/harness/codex.md). Communication, Git, code, documentation, data and layout rules remain in the shared standards.
+`.local/AGENTS.overlay.md` is optional, ignored by Git, and added to the end of every installed instructions file when present. It holds machine-specific rules, such as the restrictions on running Python and the Databricks CLI locally. Back it up separately; a source checkout cannot restore it.
 
-On a clean machine, optionally restore the overlay separately, then preview and explicitly apply:
+Without `-OverlayPath`, the default overlay is used if it exists. Otherwise the standards install alone and the run reports `Overlay: None`. An explicit `-OverlayPath` that does not exist is refused. `-PortableOnly` skips the overlay even when the default exists. Dropping a previously installed overlay shows as an instructions `Update` in the dry run.
 
 ```powershell
-./src/Install-AgentStandards.ps1 -TargetRoot C:/restore/.codex -OverlayPath C:/private/AGENTS.overlay.md
-./src/Install-AgentStandards.ps1 -TargetRoot C:/restore/.codex -OverlayPath C:/private/AGENTS.overlay.md -Apply
+./src/Install-AgentStandards.ps1 -Harness All -OverlayPath C:/private/AGENTS.overlay.md -Apply
 ```
 
-Without `-OverlayPath`, the default overlay is used if it exists; otherwise the portable standards install alone and the run reports `Overlay: None`. An explicit `-OverlayPath` that does not exist is refused. `-PortableOnly` skips the overlay even when the default exists. Dropping a previously installed overlay shows as an `AGENTS.md` update in the preview. No configuration, credentials, sessions, memories, logs, databases, bundled system skills or other runtime files are portable or managed here.
+## First adoption of existing files
 
-## First adoption of an existing installation
+The installer treats an existing file at a managed path as unowned, even if it matches source. A common case is an existing `~/.claude/CLAUDE.md`. Review it, then pass `-AdoptionFile` with a JSON inventory of its exact current bytes:
 
-Existing files are unowned until reviewed, even if they already match source. Compare every collision with the intended source and overlay. Supply `-AdoptionFile` pointing to a separately reviewed JSON inventory of the exact current bytes, then preview and apply. The schema is `{"files":[{"path":"AGENTS.md","sha256":"<64 hexadecimal characters>"}]}`; include each existing managed file. Obtain hashes with `Get-FileHash -Algorithm SHA256`. A stale hash, absent expected file, unknown path or existing baseline refuses adoption. Adoption authorizes installing the reviewed source over those exact bytes; it does not import installed changes. Keep this inventory under ignored `.local/`, not in the portable source. Do not remove installer state to bypass drift checks.
+```json
+{"files":[{"target":"claude","path":"CLAUDE.md","sha256":"<64 hexadecimal characters>"}]}
+```
+
+`target` is one of `agents`, `codex`, `copilot`, `claude` or `pi`, and `path` is relative to that target's folder. Get hashes with `Get-FileHash -Algorithm SHA256`. A stale hash, an absent file, an unknown path or a target that already has a baseline refuses adoption. Adoption allows the installer to replace those exact bytes; it does not import their content. Keep the inventory under ignored `.local/`.
 
 ## Installer checks
 
-Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell. It uses isolated temporary directories and verifies dry-run safety, grouped-source mapping to flat installed paths and state hashes, Copilot harness layout and invocation-policy parity, clean restore with or without a separately restored overlay, idempotency, explicit adoption, drift refusal, catalog discovery and removal of retired files, isolation of unmanaged files, nine-file and 62-file baseline upgrades and source-to-install convergence. No Python, Databricks CLI, external test packages or network access are needed.
+Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell 7. It installs into temporary home folders and checks the dry run, the composition of each instructions file, byte-for-byte skill copies, invocation-policy parity, idempotency, catalog discovery and removal, drift refusal across targets, the overlay, adoption, path safety, state validation, and upgrades from earlier installs in `~/.codex` and `~/.copilot`. It needs no Python, Databricks CLI, external packages or network access.
