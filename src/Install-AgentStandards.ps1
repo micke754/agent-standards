@@ -3,16 +3,17 @@ param(
     [ValidateSet('Codex', 'Copilot', 'Claude', 'Pi', 'All')]
     [string[]] $Harness = @('Codex'),
     [string] $HomeRoot,
-    [string] $OverlayPath,
+    # $PROFILE is a built-in PowerShell variable, so the parameter is -Profile but the variable is $ProfileName.
+    [Alias('Profile')]
+    [string] $ProfileName,
     [string] $AdoptionFile,
-    [switch] $PortableOnly,
     [switch] $Apply
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 # [IO.Path]::GetFullPath resolves relative paths against the process directory, which differs from the PowerShell location on Windows.
-foreach ($name in 'HomeRoot', 'OverlayPath', 'AdoptionFile') {
+foreach ($name in 'HomeRoot', 'AdoptionFile') {
     $value = Get-Variable -Name $name -ValueOnly
     if ($value) {
         Set-Variable -Name $name -Value $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)
@@ -154,28 +155,19 @@ foreach ($skill in $skillCategories.Keys) {
 }
 
 # --- Instructions ----------------------------------------------------------
-if ($PortableOnly -and $OverlayPath) {
-    throw 'Choose an overlay or -PortableOnly, not both.'
-}
-# The local overlay is optional: an explicit -OverlayPath must exist, the default is used only when present, and -PortableOnly skips it.
-$useOverlay = $false
-$overlayText = $null
-if (-not $PortableOnly) {
-    $explicitOverlay = [bool]$OverlayPath
-    if (-not $explicitOverlay) {
-        $OverlayPath = Join-Path $sourceRoot '.local/AGENTS.overlay.md'
+# A profile adds versioned machine-specific rules, such as a work machine's tool restrictions, to every instructions file.
+$profileText = $null
+if ($ProfileName) {
+    $profilesRoot = Join-Path $PSScriptRoot 'profiles'
+    $available = @(Get-ChildItem -LiteralPath $profilesRoot -Filter '*.md' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName } | Sort-Object)
+    if ($ProfileName -cnotmatch '^[a-z0-9-]+$' -or $ProfileName -cnotin $available) {
+        throw "Unknown profile '$ProfileName'. Available: $(if ($available) { $available -join ', ' } else { 'none' })."
     }
-    $OverlayPath = [IO.Path]::GetFullPath($OverlayPath)
-    if (Test-Path -LiteralPath $OverlayPath -PathType Leaf) {
-        Assert-PlainPath $OverlayPath
-        $overlayText = [IO.File]::ReadAllText($OverlayPath)
-        if ([string]::IsNullOrWhiteSpace($overlayText)) {
-            throw 'Local overlay must not be empty.'
-        }
-        $useOverlay = $true
-    }
-    elseif ($explicitOverlay) {
-        throw "Local overlay missing: $OverlayPath"
+    $profilePath = Join-Path $profilesRoot "$ProfileName.md"
+    Assert-PlainPath $profilePath
+    $profileText = [IO.File]::ReadAllText($profilePath)
+    if ([string]::IsNullOrWhiteSpace($profileText)) {
+        throw "Profile '$ProfileName' must not be empty."
     }
 }
 
@@ -188,14 +180,14 @@ $writingRules = "## Writing rules`n`nApply the unslop rules below to all prose y
     ($unslopBody.Trim() -creplace '(?m)^#', '###')
 
 function Get-InstructionsBytes {
-    # Instructions = shared standards, this harness's section, the writing rules, then the local overlay.
+    # Instructions = shared standards, this harness's section, the writing rules, then the selected profile.
     param([string] $Name)
     $parts = @([IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')))
     $section = Join-Path $PSScriptRoot "harness/$Name.md"
     Assert-PlainPath $section
     if (Test-Path -LiteralPath $section -PathType Leaf) { $parts += [IO.File]::ReadAllText($section) }
     $parts += $writingRules
-    if ($useOverlay) { $parts += $overlayText }
+    if ($profileText) { $parts += $profileText }
     # The comma keeps PowerShell from unrolling the byte array into the pipeline.
     return , $utf8.GetBytes((@($parts | ForEach-Object { $_.Trim() }) -join "`n`n") + "`n")
 }
@@ -213,12 +205,12 @@ function Get-TargetRoot {
 $skillFiles = [ordered]@{}
 foreach ($path in $skillSources.Keys) { $skillFiles[$path] = $skillSources[$path] }
 
-$targets = @([pscustomobject]@{ Name = 'agents'; Root = [IO.Path]::GetFullPath((Join-Path $userHome '.agents')); Files = $skillFiles; Overlay = $false })
+$targets = @([pscustomobject]@{ Name = 'agents'; Root = [IO.Path]::GetFullPath((Join-Path $userHome '.agents')); Files = $skillFiles; Profile = $null })
 foreach ($name in $selectedHarnesses) {
     $layout = $harnessLayouts[$name]
     $files = [ordered]@{ $layout.Instructions = (Get-InstructionsBytes $name) }
     if ($layout.CopySkills) { foreach ($path in $skillFiles.Keys) { $files[$path] = $skillFiles[$path] } }
-    $targets += [pscustomobject]@{ Name = $name; Root = (Get-TargetRoot $layout); Files = $files; Overlay = $useOverlay }
+    $targets += [pscustomobject]@{ Name = $name; Root = (Get-TargetRoot $layout); Files = $files; Profile = $(if ($ProfileName) { $ProfileName } else { $null }) }
 }
 $rootOwners = @{}
 foreach ($target in $targets) {
@@ -352,7 +344,7 @@ function Get-TargetPlan {
     })
 
     $stateEntries = @($entries | Where-Object { $null -ne $_.DesiredHash } | ForEach-Object { [ordered]@{ path = $_.Path; sha256 = $_.DesiredHash } })
-    $stateText = ([ordered]@{ version = 2; target = $Target.Name; overlayRequired = $Target.Overlay; files = $stateEntries } | ConvertTo-Json -Depth 5) + "`n"
+    $stateText = ([ordered]@{ version = 2; target = $Target.Name; profile = $Target.Profile; files = $stateEntries } | ConvertTo-Json -Depth 5) + "`n"
     $stateBytes = $utf8.GetBytes($stateText)
     return [pscustomobject]@{
         Target = $Target
@@ -403,5 +395,5 @@ $plans | ForEach-Object { $_.Entries } | Select-Object Target, Path, Action, Cur
     Harnesses = $selectedHarnesses -join ','
     Targets = @($plans | ForEach-Object { "$($_.Target.Name)=$($_.Target.Root)" }) -join '; '
     StateChanged = [bool]@($plans | Where-Object StateChanged).Count
-    Overlay = if ($useOverlay) { $OverlayPath } else { 'None' }
+    Profile = if ($ProfileName) { $ProfileName } else { 'None' }
 }

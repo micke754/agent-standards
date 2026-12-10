@@ -6,7 +6,6 @@ $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('agent-standards-tests-' + [guid]::NewGuid().ToString('N'))
 $fixtureRoot = Join-Path $testRoot 'checkout'
-$overlayPath = Join-Path $testRoot 'private/AGENTS.overlay.md'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $checks = New-Object 'System.Collections.Generic.List[string]'
 
@@ -69,8 +68,7 @@ foreach ($sourceFile in Get-ChildItem -LiteralPath (Join-Path $portableRoot 'ski
 }
 $expectedSkillPaths = @($expectedSkills.Keys | Sort-Object)
 
-$overlayText = "# Restored local rules`n`nDo not run Python or the Databricks CLI locally.`n"
-Set-FixtureText $overlayPath $overlayText
+$profileText = [IO.File]::ReadAllText((Join-Path $fixtureRoot 'src/profiles/work.md'))
 
 $sharedText = [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md')).Trim()
 $codexText = [IO.File]::ReadAllText((Join-Path $fixtureRoot 'src/harness/codex.md')).Trim()
@@ -86,25 +84,25 @@ $instructionFiles = [ordered]@{
 
 # --- Clean install of every harness ----------------------------------------
 $homeRoot = Join-Path $testRoot 'home'
-$preview = @(& $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath)
+$preview = @(& $installer -Harness All -HomeRoot $homeRoot -Profile work)
 Assert-True (-not (Test-Path -LiteralPath $homeRoot)) 'Dry run created the home folder.'
 Assert-True ($preview[-1].Mode -eq 'DryRun') 'Default mode is not a dry run.'
 Assert-True ((Get-Actions $preview 'agents' 'Create').Count -eq $expectedSkillPaths.Count) 'Dry run did not plan every shared skill file.'
 Assert-True ((Get-Actions $preview 'claude' 'Create').Count -eq ($expectedSkillPaths.Count + 1)) 'Dry run did not plan the Claude copy and instructions.'
 $checks.Add('Clean dry run plans every target and writes nothing')
 
-& $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply | Out-Null
+& $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply | Out-Null
 foreach ($harness in $instructionFiles.Keys) {
     $installed = [IO.File]::ReadAllText((Join-Path $homeRoot $instructionFiles[$harness]))
     Assert-True ($installed.StartsWith($sharedText + "`n`n")) "$harness instructions do not start with the shared standards."
     Assert-True (($installed -cmatch '(?m)^## Work routing') -eq ($harness -eq 'codex')) "$harness instructions have the wrong harness section."
     Assert-True ($installed.Contains($unslopBody.Trim().Substring($unslopBody.Trim().IndexOf('3. ')))) "$harness instructions lack the unslop rules."
     Assert-True ($installed -cmatch '(?m)^## Writing rules$' -and $installed -cmatch '(?m)^### Unslop$') "$harness instructions lack the writing rules heading."
-    Assert-True ($installed.EndsWith($overlayText.Trim() + "`n")) "$harness instructions do not end with the overlay."
+    Assert-True ($installed.EndsWith($profileText.Trim() + "`n")) "$harness instructions do not end with the profile."
 }
 $codexExpected = $sharedText + "`n`n" + $codexText + "`n`n"
 Assert-True ([IO.File]::ReadAllText((Join-Path $homeRoot '.codex/AGENTS.md')).StartsWith($codexExpected)) 'Codex section is not right after the shared standards.'
-$checks.Add('Each harness gets shared standards, its own section, the unslop rules and the overlay, in that order')
+$checks.Add('Each harness gets shared standards, its own section, the unslop rules and the profile, in that order')
 
 foreach ($root in '.agents', '.claude') {
     foreach ($relativePath in $expectedSkillPaths) {
@@ -140,7 +138,7 @@ foreach ($relativePath in @($expectedSkillPaths | Where-Object { $_ -like '*/age
 $checks.Add('Codex implicit-invocation policy matches disable-model-invocation for every skill')
 
 $beforeRepeat = Get-Snapshot $homeRoot
-$repeat = @(& $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply)
+$repeat = @(& $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply)
 Assert-True (-not $repeat[-1].StateChanged) 'Idempotent apply rewrote state.'
 Assert-True ((Get-Snapshot $homeRoot) -ceq $beforeRepeat) 'Idempotent apply changed bytes or timestamps.'
 $checks.Add('Repeated apply preserves all bytes and timestamps')
@@ -148,7 +146,7 @@ $checks.Add('Repeated apply preserves all bytes and timestamps')
 $policySkill = Join-Path $portableRoot 'skills/productivity/handoff/SKILL.md'
 $policyOriginal = [IO.File]::ReadAllText($policySkill)
 Set-FixtureText $policySkill ($policyOriginal -replace '(?m)^disable-model-invocation:\s*true\s*\r?\n', '')
-Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply } 'invocation policy differs' $homeRoot
+Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply } 'invocation policy differs' $homeRoot
 Set-FixtureText $policySkill $policyOriginal
 
 # --- Catalog evolution -------------------------------------------------------
@@ -163,7 +161,7 @@ Set-FixtureText $addedSkill $addedSkillText
 $unmanagedPaths = @('.codex/config.toml', '.codex/sessions/keep.json', '.agents/skills/domain-modeling/personal.txt', '.agents/.agent-standards/keep.txt', '.claude/settings.json')
 foreach ($unmanagedPath in $unmanagedPaths) { Set-FixtureText (Join-Path $homeRoot $unmanagedPath) 'Unmanaged content' }
 $unmanagedBefore = $unmanagedPaths | ForEach-Object { Get-Sha (Join-Path $homeRoot $_) }
-& $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply | Out-Null
+& $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply | Out-Null
 foreach ($root in '.agents', '.claude') {
     Assert-True ([IO.File]::ReadAllText((Join-Path $homeRoot "$root/skills/domain-modeling/SKILL.md")) -ceq [IO.File]::ReadAllText($domainSource)) "Source failed to converge in $root."
     Assert-True ([IO.File]::ReadAllText((Join-Path $homeRoot "$root/skills/domain-modeling/notes.md")) -ceq 'New resource') "A new resource was not discovered in $root."
@@ -182,7 +180,7 @@ $strayCases = [ordered]@{
 foreach ($strayPath in $strayCases.Keys) {
     $strayFull = Join-Path $portableRoot $strayPath
     Set-FixtureText $strayFull 'Stray'
-    Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply } $strayCases[$strayPath] $homeRoot
+    Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply } $strayCases[$strayPath] $homeRoot
     [IO.File]::Delete($strayFull)
     $strayFolder = Split-Path -Parent $strayFull
     if (@(Get-ChildItem -LiteralPath $strayFolder -Force).Count -eq 0) { [IO.Directory]::Delete($strayFolder) }
@@ -191,14 +189,14 @@ foreach ($strayPath in $strayCases.Keys) {
 [IO.File]::Delete($addedResource)
 [IO.File]::Delete($addedSkill)
 [IO.Directory]::Delete((Split-Path -Parent $addedSkill))
-$retirePreview = @(& $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath)
+$retirePreview = @(& $installer -Harness All -HomeRoot $homeRoot -Profile work)
 Assert-True ((Get-Actions $retirePreview 'agents' 'Remove').Count -eq 2 -and (Get-Actions $retirePreview 'claude' 'Remove').Count -eq 2) 'Preview did not list retired files in every skills target.'
 Assert-True (Test-Path -LiteralPath (Join-Path $homeRoot '.agents/skills/added-skill/SKILL.md')) 'Preview removed a file.'
 Set-FixtureText (Join-Path $homeRoot '.claude/skills/added-skill/SKILL.md') 'Edited by hand'
-Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply } 'Installed drift at retired' $homeRoot
+Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply } 'Installed drift at retired' $homeRoot
 Set-FixtureText (Join-Path $homeRoot '.claude/skills/added-skill/SKILL.md') $addedSkillText
 Set-FixtureText (Join-Path $homeRoot '.agents/skills/added-skill/keep.txt') 'Unmanaged content'
-& $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply | Out-Null
+& $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply | Out-Null
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $homeRoot '.agents/skills/domain-modeling/notes.md'))) 'Retired resource was not removed.'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $homeRoot '.agents/skills/added-skill/SKILL.md'))) 'Retired skill was not removed.'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $homeRoot '.claude/skills/added-skill'))) 'Empty retired skill folder was not removed.'
@@ -215,59 +213,61 @@ foreach ($driftPath in $driftCases) {
     $full = Join-Path $homeRoot $driftPath
     $original = [IO.File]::ReadAllBytes($full)
     Set-FixtureText $full 'Independent edit'
-    Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply } 'Installed drift' $homeRoot
+    Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply } 'Installed drift' $homeRoot
     [IO.File]::Delete($full)
-    Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply } 'Installed drift' $homeRoot
+    Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply } 'Installed drift' $homeRoot
     [IO.File]::WriteAllBytes($full, $original)
 }
-& $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply | Out-Null
+& $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply | Out-Null
 $checks.Add('Edited or deleted installed files in any target refuse the whole run')
 
-# --- Overlay ----------------------------------------------------------------
-Assert-Refused { & $installer -HomeRoot $homeRoot -OverlayPath (Join-Path $testRoot 'absent.md') -Apply } 'Local overlay missing' $homeRoot
-Assert-Refused { & $installer -HomeRoot $homeRoot -OverlayPath $overlayPath -PortableOnly -Apply } 'not both' $homeRoot
-$emptyOverlay = Join-Path $testRoot 'private/empty.md'
-Set-FixtureText $emptyOverlay "  `n"
-Assert-Refused { & $installer -HomeRoot $homeRoot -OverlayPath $emptyOverlay -Apply } 'must not be empty' $homeRoot
-$downgradePreview = @(& $installer -Harness All -HomeRoot $homeRoot -PortableOnly)
-Assert-True ((Get-Actions $downgradePreview 'codex' 'Update').Count -eq 1) 'Dropping the overlay was not disclosed as an update.'
-$checks.Add('Dropping a previously installed overlay is allowed and disclosed in preview')
+# --- Profiles ---------------------------------------------------------------
+Assert-Refused { & $installer -HomeRoot $homeRoot -Profile absent -Apply } "Unknown profile 'absent'. Available: work" $homeRoot
+Assert-Refused { & $installer -HomeRoot $homeRoot -Profile '../portable/AGENTS' -Apply } 'Unknown profile' $homeRoot
+Set-FixtureText (Join-Path $fixtureRoot 'src/profiles/empty.md') "  `n"
+Assert-Refused { & $installer -HomeRoot $homeRoot -Profile empty -Apply } 'must not be empty' $homeRoot
+[IO.File]::Delete((Join-Path $fixtureRoot 'src/profiles/empty.md'))
+$switchPreview = @(& $installer -Harness All -HomeRoot $homeRoot)
+Assert-True ((Get-Actions $switchPreview 'codex' 'Update').Count -eq 1 -and (Get-Actions $switchPreview 'claude' 'Update').Count -eq 1) 'Dropping the profile was not disclosed as an instructions update.'
+Assert-True ((Get-Actions $switchPreview 'agents' 'Unchanged').Count -eq $expectedSkillPaths.Count) 'Dropping the profile changed shared skills.'
+$checks.Add('Changing or dropping a profile shows as an instructions update in preview')
 
-$noOverlayHome = Join-Path $testRoot 'no-overlay'
-$noOverlayRun = @(& $installer -HomeRoot $noOverlayHome -Apply)
-Assert-True ($noOverlayRun[-1].Overlay -eq 'None') 'Missing default overlay was not reported.'
-Assert-True (-not ([IO.File]::ReadAllText((Join-Path $noOverlayHome '.codex/AGENTS.md')).Contains($overlayText.Trim()))) 'Install without an overlay contains overlay text.'
-Assert-True (-not (Test-Path -LiteralPath (Join-Path $noOverlayHome '.claude'))) 'Default harness selection touched Claude.'
-Assert-True (Test-Path -LiteralPath (Join-Path $noOverlayHome '.agents/skills/tdd/SKILL.md')) 'Default harness selection skipped shared skills.'
-$checks.Add('Default run installs Codex plus shared skills; a missing default overlay is optional and reported')
+$noProfileHome = Join-Path $testRoot 'no-profile'
+$noProfileRun = @(& $installer -HomeRoot $noProfileHome -Apply)
+Assert-True ($noProfileRun[-1].Profile -eq 'None') 'Missing profile was not reported.'
+Assert-True (-not ([IO.File]::ReadAllText((Join-Path $noProfileHome '.codex/AGENTS.md')).Contains($profileText.Trim()))) 'Install without a profile contains profile text.'
+Assert-True ((([IO.File]::ReadAllText((Join-Path $noProfileHome '.codex/.agent-standards/state.json')) | ConvertFrom-Json).profile) -eq $null) 'State records a profile that was not selected.'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $noProfileHome '.claude'))) 'Default harness selection touched Claude.'
+Assert-True (Test-Path -LiteralPath (Join-Path $noProfileHome '.agents/skills/tdd/SKILL.md')) 'Default harness selection skipped shared skills.'
+$checks.Add('Default run installs Codex plus shared skills without a profile')
 
 Push-Location $testRoot
 try {
     Assert-True ([Environment]::CurrentDirectory -ne $testRoot) 'Test needs the process directory to differ from the PowerShell location.'
-    & $installer -HomeRoot 'relative-home' -OverlayPath 'private/AGENTS.overlay.md' -Apply | Out-Null
+    & $installer -HomeRoot 'relative-home' -Profile work -Apply | Out-Null
 }
 finally { Pop-Location }
-Assert-True ([IO.File]::ReadAllText((Join-Path $testRoot 'relative-home/.codex/AGENTS.md')).EndsWith($overlayText.Trim() + "`n")) 'Relative paths did not resolve against the PowerShell location.'
+Assert-True (Test-Path -LiteralPath (Join-Path $testRoot 'relative-home/.codex/AGENTS.md') -PathType Leaf) 'Relative paths did not resolve against the PowerShell location.'
 $checks.Add('Relative paths resolve against the PowerShell location, not the process directory')
 
 # --- Adoption ---------------------------------------------------------------
 $adoptHome = Join-Path $testRoot 'adoption'
 $adoptPath = Join-Path $adoptHome '.claude/CLAUDE.md'
 Set-FixtureText $adoptPath "# My existing Claude instructions`n"
-Assert-Refused { & $installer -Harness Claude -HomeRoot $adoptHome -OverlayPath $overlayPath -Apply } 'Unowned installed file' $adoptHome
+Assert-Refused { & $installer -Harness Claude -HomeRoot $adoptHome -Profile work -Apply } 'Unowned installed file' $adoptHome
 $adoptionPath = Join-Path $testRoot 'private/adoption.json'
 $adoptionEntry = [ordered]@{ target = 'claude'; path = 'CLAUDE.md'; sha256 = ('0' * 64) }
 Set-FixtureText $adoptionPath (ConvertTo-Json -InputObject @{ files = @($adoptionEntry) } -Depth 4)
-Assert-Refused { & $installer -Harness Claude -HomeRoot $adoptHome -OverlayPath $overlayPath -AdoptionFile $adoptionPath -Apply } 'Unowned installed file' $adoptHome
+Assert-Refused { & $installer -Harness Claude -HomeRoot $adoptHome -Profile work -AdoptionFile $adoptionPath -Apply } 'Unowned installed file' $adoptHome
 $adoptionEntry.sha256 = Get-Sha $adoptPath
 Set-FixtureText $adoptionPath (ConvertTo-Json -InputObject @{ files = @($adoptionEntry) } -Depth 4)
 $beforeAdoptionPreview = Get-Snapshot $adoptHome
-$adoptionPreview = @(& $installer -Harness Claude -HomeRoot $adoptHome -OverlayPath $overlayPath -AdoptionFile $adoptionPath)
+$adoptionPreview = @(& $installer -Harness Claude -HomeRoot $adoptHome -Profile work -AdoptionFile $adoptionPath)
 Assert-True ((Get-Snapshot $adoptHome) -ceq $beforeAdoptionPreview) 'Adoption preview wrote files.'
 Assert-True ((Get-Actions $adoptionPreview 'claude' 'AdoptAndUpdate').Count -eq 1) 'Adoption did not disclose replacement.'
-& $installer -Harness Claude -HomeRoot $adoptHome -OverlayPath $overlayPath -AdoptionFile $adoptionPath -Apply | Out-Null
+& $installer -Harness Claude -HomeRoot $adoptHome -Profile work -AdoptionFile $adoptionPath -Apply | Out-Null
 Assert-True ([IO.File]::ReadAllText($adoptPath).StartsWith($sharedText)) 'Reviewed adoption failed.'
-Assert-Refused { & $installer -Harness Claude -HomeRoot $adoptHome -OverlayPath $overlayPath -AdoptionFile $adoptionPath -Apply } 'only for initial adoption' $adoptHome
+Assert-Refused { & $installer -Harness Claude -HomeRoot $adoptHome -Profile work -AdoptionFile $adoptionPath -Apply } 'only for initial adoption' $adoptHome
 $checks.Add('Initial adoption requires reviewed hashes per target, discloses replacement and defaults to read-only')
 
 $blankHome = Join-Path $testRoot 'blank'
@@ -278,19 +278,19 @@ foreach ($invalidEntry in @(
     @{ target = 'claude'; path = 'CLAUDE.md'; sha256 = ('0' * 64) }
 )) {
     Set-FixtureText $invalidAdoption (ConvertTo-Json -InputObject @{ files = @($invalidEntry) } -Depth 4)
-    Assert-Refused { & $installer -HomeRoot $blankHome -OverlayPath $overlayPath -AdoptionFile $invalidAdoption -Apply } 'Invalid inventory' $blankHome
+    Assert-Refused { & $installer -HomeRoot $blankHome -Profile work -AdoptionFile $invalidAdoption -Apply } 'Invalid inventory' $blankHome
 }
 Set-FixtureText $invalidAdoption (ConvertTo-Json -InputObject @{ files = @(@{ target = 'codex'; path = 'AGENTS.md'; sha256 = ('0' * 64) }) } -Depth 4)
-Assert-Refused { & $installer -HomeRoot $blankHome -OverlayPath $overlayPath -AdoptionFile $invalidAdoption -Apply } 'Adoption expected an existing file' $blankHome
+Assert-Refused { & $installer -HomeRoot $blankHome -Profile work -AdoptionFile $invalidAdoption -Apply } 'Adoption expected an existing file' $blankHome
 
 # --- Path safety ------------------------------------------------------------
-Assert-Refused { & $installer -HomeRoot $portableRoot -OverlayPath $overlayPath -Apply } 'must not overlap' $portableRoot
+Assert-Refused { & $installer -HomeRoot $portableRoot -Profile work -Apply } 'must not overlap' $portableRoot
 $blockedHome = Join-Path $testRoot 'blocked'
 Set-FixtureText (Join-Path $blockedHome '.agents/skills') 'Unknown file blocks a destination directory'
-Assert-Refused { & $installer -HomeRoot $blockedHome -OverlayPath $overlayPath -Apply } 'Parent is not a directory' $blockedHome
+Assert-Refused { & $installer -HomeRoot $blockedHome -Profile work -Apply } 'Parent is not a directory' $blockedHome
 $blockedStateHome = Join-Path $testRoot 'blocked-state'
 Set-FixtureText (Join-Path $blockedStateHome '.codex/.agent-standards') 'Unknown file blocks installer state'
-Assert-Refused { & $installer -HomeRoot $blockedStateHome -OverlayPath $overlayPath -Apply } 'Parent is not a directory' $blockedStateHome
+Assert-Refused { & $installer -HomeRoot $blockedStateHome -Profile work -Apply } 'Parent is not a directory' $blockedStateHome
 
 $linkHome = Join-Path $testRoot 'link'
 $linkDestination = Join-Path $testRoot 'link-destination'
@@ -298,7 +298,7 @@ $linkDestination = Join-Path $testRoot 'link-destination'
 [IO.Directory]::CreateDirectory($linkDestination) | Out-Null
 $linkType = if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') { 'Junction' } else { 'SymbolicLink' }
 New-Item -ItemType $linkType -Path (Join-Path $linkHome '.agents/skills') -Target $linkDestination | Out-Null
-Assert-Refused { & $installer -HomeRoot $linkHome -OverlayPath $overlayPath -Apply } 'Refusing reparse point' $linkHome
+Assert-Refused { & $installer -HomeRoot $linkHome -Profile work -Apply } 'Refusing reparse point' $linkHome
 Assert-True (@(Get-ChildItem -LiteralPath $linkDestination -Force).Count -eq 0) 'Installer traversed a link.'
 
 # --- State validation -------------------------------------------------------
@@ -307,15 +307,15 @@ $codexStateOriginal = [IO.File]::ReadAllText($codexState)
 $wrongTarget = $codexStateOriginal | ConvertFrom-Json
 $wrongTarget.target = 'copilot'
 Set-FixtureText $codexState (ConvertTo-Json -InputObject $wrongTarget -Depth 5)
-Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply } 'belongs to another target' $homeRoot
+Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply } 'belongs to another target' $homeRoot
 Set-FixtureText $codexState '{"version":1,"overlayRequired":true,"files":[]}'
-Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply } 'Unsupported or incomplete installer state' $homeRoot
+Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply } 'Unsupported or incomplete installer state' $homeRoot
 $unsafe = $codexStateOriginal | ConvertFrom-Json
 $unsafe.files += [pscustomobject]@{ path = 'skills/../config.toml'; sha256 = ('0' * 64) }
 Set-FixtureText $codexState (ConvertTo-Json -InputObject $unsafe -Depth 5)
-Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath -Apply } 'Invalid inventory' $homeRoot
+Assert-Refused { & $installer -Harness All -HomeRoot $homeRoot -Profile work -Apply } 'Invalid inventory' $homeRoot
 Set-FixtureText $codexState $codexStateOriginal
-$finalRun = @(& $installer -Harness All -HomeRoot $homeRoot -OverlayPath $overlayPath)
+$finalRun = @(& $installer -Harness All -HomeRoot $homeRoot -Profile work)
 Assert-True (@($finalRun | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -ne 'Unchanged' }).Count -eq 0) 'Restored state did not converge.'
 $checks.Add('State must belong to its target, be complete and name only safe paths')
 
@@ -360,21 +360,21 @@ foreach ($upgradeCase in $upgradeCases) {
     $edited = Join-Path $legacyRoot 'skills/wayfinder/SKILL.md'
     $editedOriginal = [IO.File]::ReadAllBytes($edited)
     Set-FixtureText $edited 'Edited by hand'
-    Assert-Refused { & $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -OverlayPath $overlayPath -Apply } 'Installed drift at retired' $upgradeHome
+    Assert-Refused { & $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -Profile work -Apply } 'Installed drift at retired' $upgradeHome
     [IO.File]::WriteAllBytes($edited, $editedOriginal)
 
     $beforePreview = Get-Snapshot $upgradeHome
-    $upgradePreview = @(& $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -OverlayPath $overlayPath)
+    $upgradePreview = @(& $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -Profile work)
     Assert-True ((Get-Snapshot $upgradeHome) -ceq $beforePreview) "$($upgradeCase.Name) upgrade preview wrote files."
     Assert-True ((Get-Actions $upgradePreview $upgradeCase.Harness.ToLowerInvariant() 'Remove').Count -eq $upgradeCase.Skills.Count) "$($upgradeCase.Name) preview did not list every legacy skill file for removal."
 
-    & $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -OverlayPath $overlayPath -Apply | Out-Null
+    & $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -Profile work -Apply | Out-Null
     $leftovers = @(Get-ChildItem -LiteralPath (Join-Path $legacyRoot 'skills') -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($legacyRoot.Length + 1).Replace('\', '/') } | Sort-Object)
     Assert-True (($leftovers -join ',') -ceq 'skills/.system/builtin/SKILL.md,skills/grilling/my-notes.md') "$($upgradeCase.Name) upgrade left or removed the wrong legacy files: $($leftovers -join ', ')"
     Assert-True ((Get-Sha (Join-Path $upgradeHome '.agents/skills/wayfinder/SKILL.md')) -ceq (Get-Sha $expectedSkills['skills/wayfinder/SKILL.md'])) "$($upgradeCase.Name) upgrade did not install shared skills."
     $upgradedState = [IO.File]::ReadAllText((Join-Path $legacyRoot '.agent-standards/state.json')) | ConvertFrom-Json
     Assert-True ($upgradedState.version -eq 2 -and @($upgradedState.files).Count -eq 1) "$($upgradeCase.Name) state was not rewritten for instructions only."
-    $again = @(& $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -OverlayPath $overlayPath)
+    $again = @(& $installer -Harness $upgradeCase.Harness -HomeRoot $upgradeHome -Profile work)
     Assert-True (@($again | Where-Object { $_.PSObject.Properties['Action'] -and $_.Action -ne 'Unchanged' }).Count -eq 0) "$($upgradeCase.Name) upgrade is not idempotent."
     $checks.Add("Version 1 $($upgradeCase.Name) install moves owned skills to ~/.agents and keeps .system and unmanaged files")
 }

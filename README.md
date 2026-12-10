@@ -19,7 +19,7 @@ Each instructions file has these parts, in order:
 1. [The shared standards](src/portable/AGENTS.md).
 2. The harness section from `src/harness/<harness>.md`, if one exists. [Codex](src/harness/codex.md) adds worker delegation and review routing.
 3. The writing rules, read from the [unslop skill](src/portable/skills/productivity/unslop/SKILL.md) at install time. The `unslop` skill also installs, so it can rewrite a specific text on request.
-4. The local overlay, if any.
+4. The selected profile, if any.
 
 Skills install flat: `src/portable/skills/<category>/<skill>/<file>` becomes `skills/<skill>/<file>`. Categories organize source only. The installer refuses a skill name used in two categories, a skill folder without `SKILL.md`, and any file outside a skill folder except a `*-LICENSE` file at the skills root. Cross-skill relative links target the flat installed layout, so they may not resolve in the source tree.
 
@@ -59,15 +59,15 @@ These are upstream workflow references, not a change to global or harness-specif
 
 [Unslop](src/portable/skills/productivity/unslop/SKILL.md) comes from Lauren Tan's pstack plugin in [`cursor/plugins`](https://github.com/cursor/plugins/tree/2f87c854fe3e2fcda44ca86b46ede35aad3c46b7/pstack/skills/unslop) at revision `2f87c854fe3e2fcda44ca86b46ede35aad3c46b7`, unchanged. Its [MIT license](src/portable/skills/productivity/unslop/LICENSE) installs with the skill. The local `agents/openai.yaml` mirrors its upstream `disable-model-invocation: true` for Codex.
 
-## Local rules
+## Profiles
 
-`.local/AGENTS.overlay.md` is optional, ignored by Git, and added to the end of every installed instructions file when present. It holds machine-specific rules, such as the restrictions on running Python and the Databricks CLI locally. Back it up separately; a source checkout cannot restore it.
-
-Without `-OverlayPath`, the default overlay is used if it exists. Otherwise the standards install alone and the run reports `Overlay: None`. An explicit `-OverlayPath` that does not exist is refused. `-PortableOnly` skips the overlay even when the default exists. Dropping a previously installed overlay shows as an instructions `Update` in the dry run.
+A profile holds rules for one kind of machine, such as [work](src/profiles/work.md), which forbids running Python and the Databricks CLI locally. Profiles live in `src/profiles/<name>.md` and are versioned with everything else. Select one with `-Profile`; it goes at the end of every installed instructions file:
 
 ```powershell
-./src/Install-AgentStandards.ps1 -Harness All -OverlayPath C:/private/AGENTS.overlay.md -Apply
+./src/Install-AgentStandards.ps1 -Harness All -Profile work -Apply
 ```
+
+Without `-Profile`, no profile is added. An unknown or empty profile is refused. Each target's state records its profile, and switching or dropping one shows as an instructions `Update` in the dry run. Profiles are committed to this repository, so keep secrets out of them.
 
 ## First adoption of existing files
 
@@ -81,4 +81,4 @@ The installer treats an existing file at a managed path as unowned, even if it m
 
 ## Installer checks
 
-Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell 7. It installs into temporary home folders and checks the dry run, the composition of each instructions file, byte-for-byte skill copies, invocation-policy parity, idempotency, catalog discovery and removal, drift refusal across targets, the overlay, adoption, path safety, state validation, and upgrades from earlier installs in `~/.codex` and `~/.copilot`. It needs no Python, Databricks CLI, external packages or network access.
+Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell 7. It installs into temporary home folders and checks the dry run, the composition of each instructions file, byte-for-byte skill copies, invocation-policy parity, idempotency, catalog discovery and removal, drift refusal across targets, profiles, adoption, path safety, state validation, and upgrades from earlier installs in `~/.codex` and `~/.copilot`. It needs no Python, Databricks CLI, external packages or network access.

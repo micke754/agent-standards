@@ -61,4 +61,4 @@ Use the `wayfinder` skill for discovery scope and closeout, and the `domain-mode
 
 ## Edit at source
 
-These instructions and the personal skills are installed from the agent-standards source checkout. Edit that source and run its PowerShell installer; do not edit installed copies. Machine-local rules are appended from a separately maintained, non-versioned overlay.
+These instructions and the personal skills are installed from the agent-standards source checkout. Edit that source and run its PowerShell installer; do not edit installed copies. Machine-specific rules come from a versioned profile in the same source.
