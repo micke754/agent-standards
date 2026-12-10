@@ -11,6 +11,13 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# [IO.Path]::GetFullPath resolves relative paths against the process directory, which differs from the PowerShell location on Windows.
+foreach ($name in 'TargetRoot', 'OverlayPath', 'AdoptionFile') {
+    $value = Get-Variable -Name $name -ValueOnly
+    if ($value) {
+        Set-Variable -Name $name -Value $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)
+    }
+}
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $portableRoot = Join-Path $PSScriptRoot 'portable'
 $utf8 = New-Object System.Text.UTF8Encoding($false)

@@ -228,6 +228,15 @@ $portableTarget = Join-Path $testRoot 'portable-only/.codex'
 Assert-True ([IO.File]::ReadAllText((Join-Path $portableTarget 'AGENTS.md')) -ceq [IO.File]::ReadAllText((Join-Path $portableRoot 'AGENTS.md'))) 'Portable-only restore changed content.'
 $checks.Add('Portable-only restore is explicit and works without an overlay')
 
+Push-Location $testRoot
+try {
+    Assert-True ([Environment]::CurrentDirectory -ne $testRoot) 'Test needs the process directory to differ from the PowerShell location.'
+    & $installer -TargetRoot 'relative/.codex' -OverlayPath 'private/AGENTS.overlay.md' -Apply | Out-Null
+}
+finally { Pop-Location }
+Assert-True ([IO.File]::ReadAllText((Join-Path $testRoot 'relative/.codex/AGENTS.md')) -ceq $expectedGlobal) 'Relative paths did not resolve against the PowerShell location.'
+$checks.Add('Relative paths resolve against the PowerShell location, not the process directory')
+
 $statePath = Join-Path $targetRoot '.agent-standards/state.json'
 $stateOriginal = [IO.File]::ReadAllText($statePath)
 Set-FixtureText $statePath '{"version":1,"overlayRequired":true,"files":[]}'
