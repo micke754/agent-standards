@@ -2,7 +2,7 @@
 
 Personal agent instructions and skills, versioned together and installed for Codex, GitHub Copilot, Claude Code and Pi on Windows, macOS and Linux.
 
-Start with [the shared standards](src/portable/AGENTS.md). The skills live in [engineering](src/portable/skills/engineering/) and [productivity](src/portable/skills/productivity/). [The installer](src/Install-AgentStandards.ps1) builds each harness's instructions file and copies the skills to where the harnesses look. Installed copies are outputs: edit the source here and reinstall.
+Start with [the shared standards](src/portable/AGENTS.md). The skills live in [engineering](src/portable/skills/engineering/) and [productivity](src/portable/skills/productivity/). [The installer](src/Install-AgentStandards.ps1) builds each harness's instructions file and copies the skills to where the harnesses look. [A bash port](src/install-agent-standards.sh) does the same for machines without PowerShell. Installed copies are outputs: edit the source here and reinstall.
 
 ## What gets installed where
 
@@ -47,6 +47,17 @@ Run from this checkout in PowerShell 7 (`pwsh`):
 
 The default is a dry run that lists every planned `Create`, `Update`, `Remove` and `Unchanged` file. `-Apply` is required for every write. `-HomeRoot` installs into another folder instead of your home, for a test or an isolated restore; it ignores the harness environment variables.
 
+### Install with bash
+
+[`install-agent-standards.sh`](src/install-agent-standards.sh) runs the same process with bash 3.2 or later on macOS, Linux and Git Bash on Windows. It needs `jq`, and `sha256sum` or `shasum`. On Git Bash, install jq with `winget install jqlang.jq`.
+
+```bash
+./src/install-agent-standards.sh --harness all
+./src/install-agent-standards.sh --harness all --profile work --apply
+```
+
+Each PowerShell parameter has a lowercase option: `--harness codex,pi`, `--home-root`, `--profile`, `--adoption-file`, `--shared-instructions` and `--apply`. The dry run prints a tab-separated table. Both installers read and write the same state, so either can run over an install made by the other. On Git Bash, the default home is `USERPROFILE`, the same folder the PowerShell installer uses.
+
 ## Ownership and safety
 
 Each target keeps a SHA-256 baseline in `.agent-standards/state.json` and manages only the files listed there. The installer never copies configuration, credentials, sessions or logs, never runs Git, and never touches bundled system skills such as `~/.codex/skills/.system`.
@@ -87,8 +98,10 @@ The installer treats an existing file at a managed path as unowned, even if it m
 {"files":[{"target":"claude","path":"CLAUDE.md","sha256":"<64 hexadecimal characters>"}]}
 ```
 
-`target` is one of `agents`, `codex`, `copilot`, `claude` or `pi`, and `path` is relative to that target's folder. Get hashes with `Get-FileHash -Algorithm SHA256`. A stale hash, an absent file, an unknown path or a target that already has a baseline refuses adoption. Adoption allows the installer to replace those exact bytes; it does not import their content. Keep the inventory under ignored `.local/`.
+`target` is one of `agents`, `codex`, `copilot`, `claude` or `pi`, and `path` is relative to that target's folder. Get hashes with `Get-FileHash -Algorithm SHA256`, or `sha256sum` in bash. A stale hash, an absent file, an unknown path or a target that already has a baseline refuses adoption. Adoption allows the installer to replace those exact bytes; it does not import their content. Keep the inventory under ignored `.local/`.
 
 ## Installer checks
 
-Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell 7. It installs into temporary home folders and checks the dry run, the composition of each instructions file, byte-for-byte skill copies, invocation-policy parity, idempotency, catalog discovery and removal, drift refusal across targets, profiles, adoption, path safety, state validation, and upgrades from earlier installs in `~/.codex` and `~/.copilot`. It needs no Python, Databricks CLI, external packages or network access. [CI](.github/workflows/installer-tests.yml) runs it on Windows, macOS and Ubuntu.
+Run `./tests/Install-AgentStandards.Tests.ps1` in PowerShell 7. It installs into temporary home folders and checks the dry run, the composition of each instructions file, byte-for-byte skill copies, invocation-policy parity, idempotency, catalog discovery and removal, drift refusal across targets, profiles, adoption, path safety, state validation, and upgrades from earlier installs in `~/.codex` and `~/.copilot`. It needs no Python, Databricks CLI, external packages or network access.
+
+`./tests/Install-AgentStandards.Parity.Tests.ps1` runs both installers on the same scenarios, each in its own temporary home. Both must refuse the same runs and, otherwise, plan the same actions and install the same bytes. It also runs each installer over the other's install. It needs bash and jq, and skips without them outside CI. [CI](.github/workflows/installer-tests.yml) runs both test scripts on Windows, macOS and Ubuntu.

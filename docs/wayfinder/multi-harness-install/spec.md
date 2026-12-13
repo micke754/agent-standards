@@ -23,7 +23,7 @@ One versioned catalog of instructions and skills that installs on Windows, macOS
 5. **Unslop always on.** The full rules go into every instructions file, about 600 tokens per request in the cached part of the prompt. The skill stays in the catalog for `/unslop` refreshers and one-off rewrites. The rules have one source: the skill file.
 6. **Profiles replace the overlay.** Machine-specific rules that are not secret live in `src/profiles/<name>.md` and are selected with `-Profile <name>`. The current overlay text becomes `src/profiles/work.md`. `.local/`, `-OverlayPath` and `-PortableOnly` are removed.
 7. **Destructive cleanup of owned legacy copies.** The installer deletes skill files it previously installed to `~/.codex/skills/` and `~/.copilot/skills/`, so `~/.agents/skills` is the only copy those harnesses find.
-8. **PowerShell 7 (`pwsh`) is the supported runtime** on all three operating systems.
+8. **PowerShell 7 (`pwsh`) is the supported runtime** on all three operating systems. A later bash port runs the same process and shares its state; see [Install with bash](../../../README.md#install-with-bash).
 
 ## Instruction text changes
 
